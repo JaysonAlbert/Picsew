@@ -321,8 +321,10 @@ export function FeedbackForm({
         />
       </div>
 
-      <div className="rounded-xl border bg-gray-50 p-3 text-xs text-gray-600">
-        <p>{t("feedback.contextTitle")}</p>
+      <div className="product-feedback-context">
+        <p className="product-feedback-context-title">
+          {t("feedback.contextTitle")}
+        </p>
         <p>
           {t("feedback.contextMeta", {
             duration:
@@ -337,21 +339,27 @@ export function FeedbackForm({
       </div>
 
       {submitMessage && (
-        <div className="rounded-xl border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-800">
+        <div
+          role="status"
+          className="product-feedback-banner product-feedback-banner--success"
+        >
           {submitMessage}
         </div>
       )}
 
       {submitError && (
-        <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+        <div
+          role="alert"
+          className="product-feedback-banner product-feedback-banner--error"
+        >
           {submitError}
         </div>
       )}
 
-      <div className="flex gap-3 pt-2">
+      <div className="product-feedback-actions">
         <Button
           type="submit"
-          className={`flex-1 ${submitClassName}`.trim()}
+          className={`product-feedback-submit ${submitClassName}`.trim()}
           disabled={isSubmitting}
         >
           {isSubmitting ? (
@@ -367,7 +375,7 @@ export function FeedbackForm({
           <Button
             type="button"
             variant="outline"
-            className={cancelClassName}
+            className={`product-feedback-cancel ${cancelClassName}`.trim()}
             onClick={() => {
               onCancel();
               resetForm();

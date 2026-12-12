@@ -1,13 +1,27 @@
 import type { VideoSelectionSource } from "../lib/analytics-events";
-import { useRef, useState, type Ref } from "react";
-import { Film, Check, Images, FolderOpen } from "lucide-react";
+import { useEffect, useRef, useState, type Ref } from "react";
+import {
+  Check,
+  Film,
+  FolderOpen,
+  Images,
+  Lock,
+  UploadCloud,
+} from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "./ui/button";
 import { Card } from "./ui/card";
 
+type VideoMetadata = {
+  durationSeconds?: number;
+  width?: number;
+  height?: number;
+};
+
 interface VideoUploadProps {
   selectedVideo: File | null;
   videoPreviewUrl: string | null;
+  videoMetadata?: VideoMetadata;
   onVideoSelect: (file: File | null, source?: VideoSelectionSource) => void;
   onStartProcessing: () => void;
   engineStatus: "loading" | "ready" | "failed";
@@ -24,6 +38,7 @@ interface VideoUploadProps {
 export function VideoUpload({
   selectedVideo,
   videoPreviewUrl,
+  videoMetadata,
   onVideoSelect,
   onStartProcessing,
   engineStatus,
@@ -39,6 +54,42 @@ export function VideoUpload({
   const { t } = useTranslation();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isDragging, setIsDragging] = useState(false);
+
+  useEffect(() => {
+    if (supportsNativeImport || typeof window === "undefined") {
+      return;
+    }
+
+    const handlePaste = (event: ClipboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      const items = event.clipboardData?.items;
+      if (!items) return;
+
+      for (const item of Array.from(items)) {
+        if (item.kind === "file" && item.type.startsWith("video/")) {
+          const pastedFile = item.getAsFile();
+          if (pastedFile) {
+            event.preventDefault();
+            onVideoSelect(pastedFile, "drop");
+            return;
+          }
+        }
+      }
+    };
+
+    window.addEventListener("paste", handlePaste);
+    return () => window.removeEventListener("paste", handlePaste);
+  }, [onVideoSelect, supportsNativeImport]);
+
   const canCreate =
     !!selectedVideo && recordingStatus === "ready" && engineStatus === "ready";
   const engineFailed = engineStatus === "failed";
@@ -57,6 +108,7 @@ export function VideoUpload({
       : generationFailed && !recordingUnreadable
         ? "upload.retryProcessing"
         : "upload.startProcessing";
+
   let sourceTitle = "upload.heroTitle";
   if (selectedVideo) {
     sourceTitle =
@@ -74,7 +126,9 @@ export function VideoUpload({
 
   const handleDragLeave = (e: React.DragEvent) => {
     e.preventDefault();
-    setIsDragging(false);
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+      setIsDragging(false);
+    }
   };
 
   const handleDrop = (e: React.DragEvent) => {
@@ -102,38 +156,82 @@ export function VideoUpload({
     onVideoSelect(null);
   };
 
+  const hasDuration =
+    typeof videoMetadata?.durationSeconds === "number" &&
+    Number.isFinite(videoMetadata.durationSeconds) &&
+    videoMetadata.durationSeconds > 0;
+  const hasResolution =
+    typeof videoMetadata?.width === "number" &&
+    typeof videoMetadata?.height === "number" &&
+    videoMetadata.width > 0 &&
+    videoMetadata.height > 0;
+
   return (
     <div className="product-route">
       <Card
         data-testid="upload-stage-card"
-        className="app-stage-card product-upload-stage"
+        className={`app-stage-card product-upload-stage ${isDragging ? "product-upload-stage--dragging" : ""}`}
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
       >
         <div
-          className={`product-source ${isDragging ? "product-source-active" : ""}`}
+          className={`product-source ${isDragging ? "product-source-active" : ""} ${selectedVideo && recordingStatus === "ready" ? "product-source-ready" : ""}`}
           data-testid="upload-dropzone"
+          onClick={() => {
+            if (!supportsNativeImport && !selectedVideo) {
+              fileInputRef.current?.click();
+            }
+          }}
         >
-          <div className="product-source-icon" aria-hidden="true">
+          <div
+            className={`product-source-icon ${selectedVideo && recordingStatus === "ready" ? "product-source-icon--ready" : ""}`}
+            aria-hidden="true"
+          >
             {selectedVideo && recordingStatus === "ready" ? (
               <Check />
+            ) : isDragging ? (
+              <UploadCloud />
             ) : (
               <Film />
             )}
           </div>
           <h2>{t(sourceTitle)}</h2>
           {selectedVideo ? (
-            <>
+            <div className="product-selected-meta">
               <p className="product-file-name">{selectedVideo.name}</p>
-              <p className="product-caption">
-                {(selectedVideo.size / 1024 / 1024).toFixed(2)} MB
-              </p>
-            </>
+              <div className="product-meta-chips">
+                <span className="product-meta-chip">
+                  {(selectedVideo.size / 1024 / 1024).toFixed(2)} MB
+                </span>
+                {hasDuration && (
+                  <span className="product-meta-chip">
+                    {t("upload.meta.duration", {
+                      seconds: videoMetadata!.durationSeconds!.toFixed(1),
+                    })}
+                  </span>
+                )}
+                {hasResolution && (
+                  <span className="product-meta-chip">
+                    {t("upload.meta.resolution", {
+                      width: videoMetadata!.width,
+                      height: videoMetadata!.height,
+                    })}
+                  </span>
+                )}
+              </div>
+            </div>
           ) : (
-            <p className="product-caption">
-              {t(isDragging ? "upload.dragDropActive" : "upload.supportFormat")}
-            </p>
+            <>
+              <p className="product-caption">
+                {t(
+                  isDragging ? "upload.dragDropActive" : "upload.supportFormat",
+                )}
+              </p>
+              {!supportsNativeImport && !isDragging && (
+                <p className="product-drop-hint">{t("upload.pasteHint")}</p>
+              )}
+            </>
           )}
         </div>
         <div className="product-source-actions">
@@ -169,6 +267,7 @@ export function VideoUpload({
               ref={videoPickerRef}
               onClick={() => fileInputRef.current?.click()}
             >
+              <UploadCloud className="h-4 w-4" aria-hidden="true" />
               {t("upload.chooseVideo")}
             </Button>
           )}
@@ -187,13 +286,14 @@ export function VideoUpload({
         <input
           ref={fileInputRef}
           type="file"
-          accept="video/*"
+          accept="video/mp4,video/quicktime,video/*"
           onChange={handleFileChange}
           className="hidden"
         />
       </Card>
       <p className="product-caption product-privacy">
-        {t("upload.localProcessingHint")}
+        <Lock className="product-privacy-icon" aria-hidden="true" />
+        <span>{t("upload.localProcessingHint")}</span>
       </p>
       <div data-testid="upload-action-tray" className="app-actions-tray">
         {feedback && (

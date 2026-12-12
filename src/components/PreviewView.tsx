@@ -1,6 +1,15 @@
-import { useState } from "react";
-import { Download, Share2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import {
+  Check,
+  ChevronLeft,
+  Copy,
+  Download,
+  Share2,
+  ZoomIn,
+  ZoomOut,
+} from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { toast } from "sonner";
 import { Button } from "./ui/button";
 import { Card } from "./ui/card";
 import { ImageWithFallback } from "./figma/ImageWithFallback";
@@ -14,6 +23,15 @@ interface PreviewViewProps {
   isNativeSave?: boolean;
 }
 
+function canCopyImageToClipboard(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof navigator !== "undefined" &&
+    typeof navigator.clipboard?.write === "function" &&
+    typeof ClipboardItem !== "undefined"
+  );
+}
+
 export function PreviewView({
   imageUrl,
   onDownload,
@@ -23,13 +41,41 @@ export function PreviewView({
 }: PreviewViewProps) {
   const { t } = useTranslation();
   const canShare = supportsImageSharing();
+  const [canCopy, setCanCopy] = useState(false);
   const [zoom, setZoom] = useState(1);
+  const [copied, setCopied] = useState(false);
   const [shareFailed, setShareFailed] = useState(false);
+
+  useEffect(() => {
+    setCanCopy(canCopyImageToClipboard());
+  }, []);
+
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 2000);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+
   const toggleZoom = () => setZoom((value) => (value === 1 ? 2 : 1));
+
+  const handleCopy = async () => {
+    try {
+      const response = await fetch(imageUrl);
+      const blob = await response.blob();
+      await navigator.clipboard.write([
+        new ClipboardItem({ [blob.type || "image/png"]: blob }),
+      ]);
+      setCopied(true);
+      toast.success(t("preview.copy.success"));
+    } catch (error) {
+      console.error("Failed to copy image:", error);
+      toast.error(t("preview.copy.failed"));
+    }
+  };
 
   const handleShare = async () => {
     if (!canShare) {
-      alert(t("preview.share.unsupported"));
+      toast.error(t("preview.share.unsupported"));
       return;
     }
 
@@ -60,9 +106,29 @@ export function PreviewView({
           variant="ghost"
           className="product-new-capture"
         >
-          {t("preview.actions.new")}
+          <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+          <span>{t("preview.actions.new")}</span>
         </Button>
         <h1>{t("app.routes.preview.title")}</h1>
+        <Button
+          type="button"
+          variant="ghost"
+          className="product-zoom-toggle"
+          onClick={toggleZoom}
+          aria-label={
+            zoom === 1
+              ? t("preview.actions.zoomIn")
+              : t("preview.actions.zoomOut")
+          }
+          aria-pressed={zoom === 2}
+        >
+          {zoom === 1 ? (
+            <ZoomIn className="h-4 w-4" aria-hidden="true" />
+          ) : (
+            <ZoomOut className="h-4 w-4" aria-hidden="true" />
+          )}
+          <span className="product-zoom-label">{zoom === 1 ? "1×" : "2×"}</span>
+        </Button>
       </header>
       <Card
         data-testid="preview-stage-card"
@@ -109,6 +175,21 @@ export function PreviewView({
               ? t("preview.actions.save")
               : t("preview.actions.download")}
           </Button>
+          {canCopy && !isNativeSave && (
+            <Button
+              type="button"
+              onClick={() => void handleCopy()}
+              variant="outline"
+              className="app-secondary-action"
+            >
+              {copied ? (
+                <Check className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <Copy className="h-4 w-4" aria-hidden="true" />
+              )}
+              {copied ? t("preview.actions.copied") : t("preview.actions.copy")}
+            </Button>
+          )}
           {canShare && (
             <Button
               onClick={handleShare}

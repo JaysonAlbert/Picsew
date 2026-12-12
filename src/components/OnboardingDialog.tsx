@@ -65,8 +65,9 @@ export function OnboardingDialog({
           onPointerDownOutside={(event) => event.preventDefault()}
         >
           <div className="app-onboarding-header">
+            <p className="app-stage-kicker">{t("app.onboarding.kicker")}</p>
             <Dialog.Title
-              className="app-stage-title"
+              className="app-stage-title app-onboarding-title"
               ref={titleRef}
               tabIndex={-1}
             >
@@ -78,15 +79,22 @@ export function OnboardingDialog({
           </div>
 
           <div className="app-onboarding-steps">
-            {steps.map((step) => {
+            {steps.map((step, index) => {
               const Icon = step.icon;
               return (
                 <div key={step.title} className="app-onboarding-step">
                   <div className="app-onboarding-step-icon">
-                    <Icon className="h-4.5 w-4.5" />
+                    <Icon className="h-4.5 w-4.5" aria-hidden="true" />
                   </div>
                   <div className="min-w-0 flex-1">
-                    <h3 className="app-onboarding-step-title">{step.title}</h3>
+                    <div className="app-onboarding-step-row">
+                      <span className="app-onboarding-step-index">
+                        0{index + 1}
+                      </span>
+                      <h3 className="app-onboarding-step-title">
+                        {step.title}
+                      </h3>
+                    </div>
                     <p className="app-onboarding-step-description">
                       {step.description}
                     </p>

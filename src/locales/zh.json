@@ -8,10 +8,18 @@
       "step2": "第 2 步 / 共 3 步",
       "step3": "第 3 步 / 共 3 步"
     },
+    "brandBadge": "本地处理",
+    "theme": {
+      "switchToDark": "切换到暗色模式",
+      "switchToLight": "切换到亮色模式",
+      "dark": "暗色模式",
+      "light": "亮色模式"
+    },
     "menu": {
       "open": "打开菜单",
       "title": "工具菜单",
-      "description": "反馈、语言和应用辅助功能都放在这里。"
+      "description": "反馈、外观、语言和使用说明都在这里。",
+      "guide": "查看使用说明"
     },
     "onboarding": {
       "kicker": "使用方式",
@@ -126,10 +134,24 @@
     "title": "上传录屏视频",
     "heroTitle": "选择一段录屏",
     "heroDescription": "导入一段包含滚动内容的录屏，生成一张完整长截图。",
-    "dragDrop": "点击上传视频",
-    "dragDropActive": "松开上传视频",
+    "dragDrop": "拖入录屏视频，或点击选择",
+    "dragDropActive": "松开即可导入录屏",
+    "pasteHint": "支持拖拽文件或 Ctrl/⌘+V 粘贴",
     "supportFormat": "选择浏览器可播放的 MP4 或 MOV 视频。",
     "localProcessingHint": "所有处理都在你的设备上完成。",
+    "desktopOverview": {
+      "eyebrow": "本地无缝拼接 · 原画导出",
+      "step1Title": "导入滚动录屏",
+      "step1Desc": "拖拽、粘贴或选择任意包含滚动内容的录屏。",
+      "step2Title": "智能识别去重",
+      "step2Desc": "在本地自动识别滚动区域并避开悬浮栏，无缝对齐。",
+      "step3Title": "高清预览与保存",
+      "step3Desc": "支持 1×/2× 缩放检查，一键复制或保存原分辨率 PNG。"
+    },
+    "meta": {
+      "duration": "{{seconds}} 秒",
+      "resolution": "{{width}} × {{height}}"
+    },
     "native": {
       "fromPhotos": "从相册选择",
       "fromFiles": "从文件选择",
@@ -174,6 +196,12 @@
       "selection": "关键帧选择",
       "generation": "长截图生成"
     },
+    "milestones": {
+      "read": "读取录屏帧",
+      "detect": "识别滚动区域",
+      "select": "选取关键帧",
+      "stitch": "拼接长截图"
+    },
     "waitMessage": "请稍候，处理时间会受到视频长度和内容复杂度影响。",
     "keepOpen": "生成过程中请保持当前页面开启。"
   },
@@ -194,9 +222,20 @@
     "actions": {
       "download": "保存图片",
       "save": "保存到相册",
+      "copy": "复制",
+      "copied": "已复制",
       "share": "分享",
       "startOver": "重新创建",
-      "new": "新建"
+      "new": "新建",
+      "zoomIn": "放大到 2×",
+      "zoomOut": "适应宽度"
+    },
+    "copy": {
+      "success": "长截图已复制到剪贴板。",
+      "failed": "复制失败，你仍可以保存图片。"
+    },
+    "download": {
+      "started": "正在保存原图 PNG…"
     },
     "share": {
       "unsupported": "您的浏览器不支持分享功能",
