@@ -549,3 +549,108 @@ for (const appearance of ["light", "dark"] as const) {
     ).toBeDisabled();
   });
 }
+
+test("precision studio fixes feedback buttons, anchored menu, theme toggle, and preview zoom button", async ({
+  page,
+}, testInfo) => {
+  await prepareJourney(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+
+  // Capture wide desktop light upload stage
+  await page.screenshot({
+    path: testInfo.outputPath("precision-desktop-light-upload.png"),
+  });
+
+  // Toggle dark mode from header and verify explicit theme attribute
+  const themeToggle = page.getByRole("button", {
+    name: "Switch to dark mode",
+    exact: true,
+  });
+  await themeToggle.click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.mouse.move(0, 0);
+  await page.screenshot({
+    path: testInfo.outputPath("precision-desktop-dark-upload.png"),
+  });
+
+  // Switch back to light mode
+  await page
+    .getByRole("button", { name: "Switch to light mode", exact: true })
+    .click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await page.mouse.move(0, 0);
+
+  // Verify utility menu anchors close to the menu button and auto-closes on language switch
+  const menuButton = page.getByRole("button", { name: /open menu/i });
+  await menuButton.click();
+  const menuSheet = page.locator("#app-utility-sheet");
+  await expect(menuSheet).toBeVisible();
+  const triggerBox = await menuButton.boundingBox();
+  const sheetBox = await menuSheet.boundingBox();
+  expect(triggerBox).not.toBeNull();
+  expect(sheetBox).not.toBeNull();
+  expect(
+    Math.abs(
+      sheetBox!.x + sheetBox!.width - (triggerBox!.x + triggerBox!.width),
+    ),
+  ).toBeLessThanOrEqual(4);
+  await page.screenshot({
+    path: testInfo.outputPath("precision-desktop-menu.png"),
+  });
+
+  // Switch language inside menu -> menu closes automatically
+  await menuSheet.getByRole("button", { name: "中文", exact: true }).click();
+  await expect(menuSheet).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "创建长截图" })).toBeVisible();
+
+  // Switch back to English and open Feedback page
+  await page.getByRole("button", { name: "打开菜单" }).click();
+  await page
+    .locator("#app-utility-sheet")
+    .getByRole("button", { name: "English", exact: true })
+    .click();
+  await expect(page.locator("#app-utility-sheet")).toHaveCount(0);
+  await page.getByRole("button", { name: /open menu/i }).click();
+  await page.getByRole("button", { name: /feedback/i }).click();
+
+  // Verify Submit and Cancel stay cleanly inside feedback card without overflow or wrapping
+  const feedbackCard = page.getByTestId("feedback-page");
+  await expect(feedbackCard).toBeVisible();
+  const cardBox = await feedbackCard.boundingBox();
+  const submitBox = await feedbackCard
+    .getByRole("button", { name: "Submit", exact: true })
+    .boundingBox();
+  const cancelBox = await feedbackCard
+    .getByRole("button", { name: "Cancel", exact: true })
+    .boundingBox();
+  expect(cardBox).not.toBeNull();
+  expect(submitBox).not.toBeNull();
+  expect(cancelBox).not.toBeNull();
+  expect(submitBox!.width).toBeGreaterThanOrEqual(120);
+  expect(submitBox!.height).toBeLessThanOrEqual(72);
+  expect(cancelBox!.x + cancelBox!.width).toBeLessThanOrEqual(
+    cardBox!.x + cardBox!.width,
+  );
+  await page.screenshot({
+    path: testInfo.outputPath("precision-desktop-feedback.png"),
+  });
+
+  // Return to upload and test preview header zoom toggle button
+  await page.getByRole("button", { name: /back/i }).click();
+  await selectRecording(page);
+  await page
+    .getByRole("button", { name: "Create screenshot", exact: true })
+    .click();
+  const image = page.getByRole("img", { name: "Generated long screenshot" });
+  await expect(image).toBeVisible();
+  const fitted = await image.boundingBox();
+  await page.getByRole("button", { name: "Zoom to 2×", exact: true }).click();
+  await expect
+    .poll(async () => (await image.boundingBox())!.width)
+    .toBeCloseTo(fitted!.width * 2, 0);
+  await page.getByRole("button", { name: "Fit width", exact: true }).click();
+  await expect
+    .poll(async () => (await image.boundingBox())!.width)
+    .toBeCloseTo(fitted!.width, 0);
+});

@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from "react";
-import { ChevronLeft, ScanLine } from "lucide-react";
+import { ChevronLeft, Moon, ScanLine, Sun } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { Toaster, toast } from "sonner";
 import { AppUtilityMenu } from "./components/AppUtilityMenu";
 import { FeedbackPage } from "./components/FeedbackPage";
 import { OnboardingDialog } from "./components/OnboardingDialog";
@@ -17,6 +18,14 @@ import {
 } from "./lib/analytics-events";
 import { AnalyticsTask } from "./lib/analytics-task";
 import SEO from "./components/SEO";
+import { Button } from "./components/ui/button";
+import {
+  applyThemePreference,
+  getResolvedTheme,
+  getStoredTheme,
+  getSystemTheme,
+  type ThemeMode,
+} from "./lib/theme";
 import {
   canUseNativePhotoSave,
   canUseNativeVideoImport,
@@ -64,6 +73,7 @@ export default function App() {
   const [isPickingNativeVideo, setIsPickingNativeVideo] = useState(false);
   const [isUtilityMenuOpen, setIsUtilityMenuOpen] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(false);
+  const [theme, setTheme] = useState<ThemeMode>(() => getResolvedTheme());
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -75,6 +85,33 @@ export default function App() {
   useEffect(() => {
     initGA();
   }, []);
+
+  useEffect(() => {
+    const stored = getStoredTheme();
+    applyThemePreference(stored);
+
+    if (typeof window === "undefined" || !window.matchMedia) {
+      return;
+    }
+
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const handleChange = () => {
+      if (!getStoredTheme()) {
+        const next = getSystemTheme();
+        setTheme(next);
+        applyThemePreference(null);
+      }
+    };
+
+    media.addEventListener("change", handleChange);
+    return () => media.removeEventListener("change", handleChange);
+  }, []);
+
+  const handleToggleTheme = () => {
+    const next: ThemeMode = theme === "dark" ? "light" : "dark";
+    setTheme(next);
+    applyThemePreference(next);
+  };
 
   useEffect(() => {
     logPageView(currentView === "feedback" ? "/feedback" : `/${currentStep}`);
@@ -296,7 +333,7 @@ export default function App() {
     } catch (error) {
       if (!isLikelyUserCancellation(error)) {
         console.error("Failed to import video natively:", error);
-        alert(t("upload.native.failed"));
+        toast.error(t("upload.native.failed"));
       }
     } finally {
       setIsPickingNativeVideo(false);
@@ -316,19 +353,20 @@ export default function App() {
     try {
       if (canUseNativePhotoSave()) {
         await saveImageToPhotos(generatedImage, "long-screenshot.png");
-        alert(t("preview.save.success"));
+        toast.success(t("preview.save.success"));
       } else {
         const link = document.createElement("a");
         link.href = generatedImage;
         link.download = "long-screenshot.png";
         link.click();
+        toast.success(t("preview.download.started"));
       }
 
       task?.dispatched("download");
     } catch (error) {
       task?.error("export", "export_failed", "download");
       console.error("Failed to export image:", error);
-      alert(t("preview.save.failed"));
+      toast.error(t("preview.save.failed"));
     } finally {
       exportingRef.current = false;
     }
@@ -366,16 +404,36 @@ export default function App() {
   };
 
   const isPreview = currentView === "main" && currentStep === "preview";
+  const isUploadRoute = currentView === "main" && currentStep === "upload";
+
+  const overviewSteps = [
+    {
+      index: "01",
+      title: t("upload.desktopOverview.step1Title"),
+      description: t("upload.desktopOverview.step1Desc"),
+    },
+    {
+      index: "02",
+      title: t("upload.desktopOverview.step2Title"),
+      description: t("upload.desktopOverview.step2Desc"),
+    },
+    {
+      index: "03",
+      title: t("upload.desktopOverview.step3Title"),
+      description: t("upload.desktopOverview.step3Desc"),
+    },
+  ];
 
   return (
     <div
-      className={`product-shell ${isPreview ? "product-shell--preview" : ""} ${isNativeIos ? "ios-app-shell" : ""}`}
+      className={`product-shell ${isPreview ? "product-shell--preview" : ""} ${isUploadRoute ? "product-shell--upload" : ""} ${isNativeIos ? "ios-app-shell" : ""}`}
     >
       <SEO
         title={t("app.title")}
         description={t("app.subtitle")}
         keywords="screenshot, stitching, long screenshot, video to image, picsew"
       />
+      <Toaster position="top-center" theme={theme} />
       {!isPreview && (
         <header className="product-header ios-safe-top">
           {currentView === "feedback" ? (
@@ -390,25 +448,52 @@ export default function App() {
           ) : (
             <>
               <div className="product-brand">
-                <ScanLine aria-hidden="true" />
+                <span className="product-brand-mark" aria-hidden="true">
+                  <ScanLine />
+                </span>
                 <span>{t("app.brandTitle")}</span>
+                <span className="product-brand-badge">
+                  {t("app.brandBadge")}
+                </span>
               </div>
-              <AppUtilityMenu
-                open={isUtilityMenuOpen}
-                onOpenChange={setIsUtilityMenuOpen}
-                onOpenFeedbackPage={handleOpenFeedbackPage}
-              />
+              <div className="product-header-actions">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="app-utility-menu-button product-theme-button"
+                  onClick={handleToggleTheme}
+                  aria-label={
+                    theme === "dark"
+                      ? t("app.theme.switchToLight")
+                      : t("app.theme.switchToDark")
+                  }
+                  title={
+                    theme === "dark"
+                      ? t("app.theme.switchToLight")
+                      : t("app.theme.switchToDark")
+                  }
+                >
+                  {theme === "dark" ? (
+                    <Sun className="h-4.5 w-4.5" aria-hidden="true" />
+                  ) : (
+                    <Moon className="h-4.5 w-4.5" aria-hidden="true" />
+                  )}
+                </Button>
+                <AppUtilityMenu
+                  open={isUtilityMenuOpen}
+                  onOpenChange={setIsUtilityMenuOpen}
+                  onOpenFeedbackPage={handleOpenFeedbackPage}
+                  onOpenGuide={() => setShowOnboarding(true)}
+                  theme={theme}
+                  onToggleTheme={handleToggleTheme}
+                />
+              </div>
             </>
           )}
         </header>
       )}
       <main className="product-main">
-        {currentView === "main" && !isPreview && (
-          <div className="product-heading">
-            <h1>{t(`app.routes.${currentStep}.title`)}</h1>
-            <p>{t(`app.routes.${currentStep}.subtitle`)}</p>
-          </div>
-        )}
         {currentView === "feedback" ? (
           <FeedbackPage
             currentStep={currentStep}
@@ -417,28 +502,63 @@ export default function App() {
             processingLogs={processingLogs}
             onBack={() => setCurrentView("main")}
           />
-        ) : currentStep === "upload" ? (
-          <VideoUpload
-            selectedVideo={selectedVideo}
-            videoPreviewUrl={videoPreviewUrl}
-            onVideoSelect={handleVideoSelect}
-            onStartProcessing={handleStartProcessing}
-            engineStatus={engineStatus}
-            recordingStatus={recordingStatus}
-            generationFailed={lastProcessingError !== null}
-            videoPickerRef={videoPickerRef}
-            onReload={() => window.location.reload()}
-            supportsNativeImport={canUseNativeVideoImport()}
-            isPickingNativeVideo={isPickingNativeVideo}
-            onPickFromPhotos={() =>
-              handlePickNativeVideo("photos", "native_photos")
-            }
-            onPickFromFiles={() =>
-              handlePickNativeVideo("files", "native_files")
-            }
-          />
+        ) : isUploadRoute ? (
+          <div className="product-upload-layout">
+            <div className="product-upload-intro">
+              <div className="product-heading">
+                <span className="product-intro-eyebrow">
+                  {t("upload.desktopOverview.eyebrow")}
+                </span>
+                <h1>{t("app.routes.upload.title")}</h1>
+                <p>{t("app.routes.upload.subtitle")}</p>
+              </div>
+              <ol className="product-studio-steps" aria-hidden="true">
+                {overviewSteps.map((step) => (
+                  <li key={step.index} className="product-studio-step">
+                    <span className="product-studio-step-num">
+                      {step.index}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="product-studio-step-title">{step.title}</p>
+                      <p className="product-studio-step-desc">
+                        {step.description}
+                      </p>
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            </div>
+            <div className="product-upload-workspace">
+              <VideoUpload
+                selectedVideo={selectedVideo}
+                videoPreviewUrl={videoPreviewUrl}
+                videoMetadata={videoMetadata}
+                onVideoSelect={handleVideoSelect}
+                onStartProcessing={handleStartProcessing}
+                engineStatus={engineStatus}
+                recordingStatus={recordingStatus}
+                generationFailed={lastProcessingError !== null}
+                videoPickerRef={videoPickerRef}
+                onReload={() => window.location.reload()}
+                supportsNativeImport={canUseNativeVideoImport()}
+                isPickingNativeVideo={isPickingNativeVideo}
+                onPickFromPhotos={() =>
+                  handlePickNativeVideo("photos", "native_photos")
+                }
+                onPickFromFiles={() =>
+                  handlePickNativeVideo("files", "native_files")
+                }
+              />
+            </div>
+          </div>
         ) : currentStep === "processing" ? (
-          <ProcessingView progress={processProgress} />
+          <>
+            <div className="product-heading">
+              <h1>{t("app.routes.processing.title")}</h1>
+              <p>{t("app.routes.processing.subtitle")}</p>
+            </div>
+            <ProcessingView progress={processProgress} />
+          </>
         ) : (
           <PreviewView
             imageUrl={generatedImage!}

@@ -7,19 +7,22 @@ interface LanguageSwitcherProps {
   className?: string;
   showLabel?: boolean;
   icon?: ReactNode;
+  onSelect?: () => void;
 }
 
 export function LanguageSwitcher({
   className = "",
   showLabel = false,
   icon,
+  onSelect,
 }: LanguageSwitcherProps) {
   const { i18n } = useTranslation();
   const currentLanguage = i18n?.language ?? "";
 
   const toggleLanguage = () => {
     const nextLang = currentLanguage.startsWith("zh") ? "en" : "zh";
-    i18n?.changeLanguage?.(nextLang);
+    void i18n?.changeLanguage?.(nextLang);
+    onSelect?.();
   };
 
   const title = currentLanguage.startsWith("zh")
