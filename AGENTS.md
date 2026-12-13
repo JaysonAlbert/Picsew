@@ -130,3 +130,11 @@ All feature work, bug fixes, and meaningful product changes in this repository s
 - iOS project or signing changes should include an `xcodebuild` simulator verification when feasible.
 - Native iOS pull requests should keep the repository-owned iOS harness workflow green.
 - If validation is skipped because a tool is unavailable, call that out explicitly in the handoff.
+
+## Project Task Management (Feishu Bitable)
+
+- **Migrated on 2026-12-13**: Task tracking has been migrated from Linear (`P-ONI-30`, kept read-only for history) to the Feishu Bitable **[个人项目与任务管理](https://pcnpxvtjfa9d.feishu.cn/base/Y9OvbUBBrahiJosTRBbcDZj7nLe)** (`base_token: Y9OvbUBBrahiJosTRBbcDZj7nLe`).
+- **Table & Filter Coordinates**:
+  - `任务总表` (`tblcBGx9cEMwCXhu`): filter `所属项目 = Picsew`, linked to `项目总览` (`tbl7hkEeiEj0eMBV`) record `reczz28kztc5N0Ou`.
+  - Historical Linear IDs (`ONI-xxx`) are preserved in the `原 Linear 编号` field.
+- Use `lark-cli base` (`--as user`, following the `lark` skill; local fallback path `C:/Users/jaysonalbert/AppData/Roaming/npm/lark-cli.ps1`) to read or update tasks. Code, tests, and App Store Connect evidence remain the source of truth for implementation status.
