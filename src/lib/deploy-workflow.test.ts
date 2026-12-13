@@ -1,0 +1,48 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+
+const deployWorkflowPath = resolve(
+  process.cwd(),
+  ".github/workflows/deploy.yml",
+);
+
+describe("Web deploy workflow atomic release contract", () => {
+  const workflow = readFileSync(deployWorkflowPath, "utf8");
+
+  it("does not wipe live /var/www/picsew before uploading", () => {
+    expect(workflow).not.toContain("rm -rf /var/www/picsew/*");
+  });
+
+  it("uploads build artifacts to an isolated staging directory first", () => {
+    const prepareIdx = workflow.indexOf("name: Prepare staging directory");
+    const uploadIdx = workflow.indexOf("name: Upload build to staging");
+    const promoteIdx = workflow.indexOf(
+      "name: Validate and atomically promote release",
+    );
+    const verifyIdx = workflow.indexOf("name: Verify live deployment");
+
+    expect(prepareIdx).toBeGreaterThan(-1);
+    expect(uploadIdx).toBeGreaterThan(prepareIdx);
+    expect(promoteIdx).toBeGreaterThan(uploadIdx);
+    expect(verifyIdx).toBeGreaterThan(promoteIdx);
+
+    expect(workflow).toContain('target: "/var/www/picsew/.staging"');
+  });
+
+  it("validates staged artifacts and swaps the live symlink atomically", () => {
+    expect(workflow).toContain('test -f "$STAGE/index.html"');
+    expect(workflow).toContain('test -d "$STAGE/assets"');
+    expect(workflow).toContain('chmod -R a+rX "$RELEASE_DIR"');
+    expect(workflow).toContain('mv -Tf "$NEXT_LINK" "$LIVE"');
+    expect(workflow).toContain("tail -n +4");
+  });
+
+  it("runs a post-deploy smoke check against index.html and its hashed JS asset", () => {
+    expect(workflow).toContain(
+      'const siteUrl = "https://picsew.ibotcloud.top"',
+    );
+    expect(workflow).toContain('<div id="root"></div>');
+    expect(workflow).toContain('method: "HEAD"');
+  });
+});
