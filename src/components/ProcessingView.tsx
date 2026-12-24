@@ -1,4 +1,4 @@
-import { Check } from "lucide-react";
+import { Check, Lock } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Card } from "./ui/card";
 
@@ -33,6 +33,26 @@ export function ProcessingView({ progress }: ProcessingViewProps) {
                 ? "stitching"
                 : "generating";
 
+  let trackDashArray: string | null = null;
+  let trackDashOffset = 0;
+  if (value <= 0) {
+    trackDashArray = "100 0";
+    trackDashOffset = 0;
+  } else if (value < 90) {
+    const gap = 5;
+    const trackLen = Math.max(0, 95 - value - gap);
+    if (trackLen > 0) {
+      trackDashArray = `${trackLen} ${100 - trackLen}`;
+      trackDashOffset = -(value + gap);
+    }
+  } else if (value < 100) {
+    const trackLen = Math.max(0, 100 - value - 4);
+    if (trackLen > 0) {
+      trackDashArray = `${trackLen} ${100 - trackLen}`;
+      trackDashOffset = -(value + 2);
+    }
+  }
+
   return (
     <div className="product-route">
       <Card
@@ -49,45 +69,59 @@ export function ProcessingView({ progress }: ProcessingViewProps) {
             aria-valuenow={value}
           >
             <svg viewBox="0 0 160 160" aria-hidden="true">
-              <defs>
-                <linearGradient
-                  id="picsew-progress-gradient"
-                  x1="0%"
-                  y1="0%"
-                  x2="100%"
-                  y2="100%"
-                >
-                  <stop offset="0%" stopColor="var(--product-accent)" />
-                  <stop
-                    offset="100%"
-                    stopColor="var(--product-accent-secondary)"
-                  />
-                </linearGradient>
-              </defs>
-              <circle
-                className="product-progress-track"
-                cx="80"
-                cy="80"
-                r="68"
-              />
-              <circle
-                className="product-progress-value"
-                cx="80"
-                cy="80"
-                r="68"
-                pathLength="100"
-                strokeDasharray="100"
-                strokeDashoffset={100 - value}
-              />
+              {trackDashArray && (
+                <circle
+                  className="product-progress-track"
+                  cx="80"
+                  cy="80"
+                  r="66"
+                  pathLength={100}
+                  strokeDasharray={trackDashArray}
+                  strokeDashoffset={trackDashOffset}
+                />
+              )}
+              {value > 0 && (
+                <circle
+                  className="product-progress-value"
+                  cx="80"
+                  cy="80"
+                  r="66"
+                  pathLength={100}
+                  strokeDasharray={`${value} ${100 - value}`}
+                  strokeDashoffset={0}
+                />
+              )}
+              {value < 96 && (
+                <circle
+                  className="product-progress-stop"
+                  cx="142.8"
+                  cy="59.6"
+                  r="2.8"
+                />
+              )}
             </svg>
-            <div className="product-progress-scan" aria-hidden="true" />
-            <span aria-hidden="true">{value}%</span>
+            <span className="product-progress-pct" aria-hidden="true">
+              {value}
+              <small>%</small>
+            </span>
           </div>
 
           <div className="product-processing-info">
             <p className="product-progress-stage" aria-live="polite">
               {t(`processing.stages.${stage}`)}
             </p>
+            <div className="product-seg-bar" aria-hidden="true">
+              {MILESTONES.map((milestone) => {
+                const isDone = value >= milestone.doneAt;
+                const isActive = !isDone && value >= milestone.start;
+                return (
+                  <div
+                    key={milestone.key}
+                    className={`product-seg-pill ${isDone ? "product-seg-pill--done" : isActive ? "product-seg-pill--active" : ""}`}
+                  />
+                );
+              })}
+            </div>
             <ol className="product-milestones" aria-hidden="true">
               {MILESTONES.map((milestone) => {
                 const isDone = value >= milestone.doneAt;
@@ -97,15 +131,16 @@ export function ProcessingView({ progress }: ProcessingViewProps) {
                     key={milestone.key}
                     className={`product-milestone ${isDone ? "product-milestone--done" : isActive ? "product-milestone--active" : ""}`}
                   >
-                    <span className="product-milestone-dot">
-                      {isDone ? <Check className="h-3 w-3" /> : null}
-                    </span>
+                    {isDone ? <Check className="h-3.5 w-3.5 shrink-0" /> : null}
                     <span>{t(`processing.milestones.${milestone.key}`)}</span>
                   </li>
                 );
               })}
             </ol>
-            <p className="product-caption">{t("processing.keepOpen")}</p>
+            <p className="product-keep-open-pill">
+              <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>{t("processing.keepOpen")}</span>
+            </p>
           </div>
         </div>
       </Card>

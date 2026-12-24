@@ -177,8 +177,14 @@
     },
     "readyTitle": "准备就绪",
     "chooseVideo": "选择视频",
+    "replaceVideo": "更换视频",
     "clearSelection": "清除选择",
-    "previewVideo": "查看录屏"
+    "previewVideo": "查看录屏",
+    "chips": {
+      "format": "MP4 / MOV",
+      "dragDrop": "拖拽导入",
+      "paste": "Ctrl / ⌘ + V 粘贴"
+    }
   },
   "processing": {
     "title": "正在生成长截图",

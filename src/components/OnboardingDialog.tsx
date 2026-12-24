@@ -83,7 +83,9 @@ export function OnboardingDialog({
               const Icon = step.icon;
               return (
                 <div key={step.title} className="app-onboarding-step">
-                  <div className="app-onboarding-step-icon">
+                  <div
+                    className={`app-onboarding-step-icon app-onboarding-step-icon--${index + 1}`}
+                  >
                     <Icon className="h-4.5 w-4.5" aria-hidden="true" />
                   </div>
                   <div className="min-w-0 flex-1">
