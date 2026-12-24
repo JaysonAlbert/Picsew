@@ -22,3 +22,7 @@ Use the [review issue](https://github.com/JaysonAlbert/Picsew/issues/61) for res
 The initial version extracts row features and still seeks each selected frame twice during assembly. On demo4 the final full-width search alone took about 4.8 s. Use each predicted displacement and its existing error tolerance to bound the search and reserve output space. Check the original full-width pixels, score and displacement before copying. Keep only adjacent frames for recovery and reuse the final frame for the footer. Export only the verified rows. Release analysis buffers before assembly. Keep the two-pass baseline and the same ambiguity, sampling and coverage requirements.
 
 Count media seeks on a known trajectory and compare rendered outputs against the review version. Run both orders of the full benchmark. A time improvement cannot compensate for a wrong seam or incomplete output.
+
+## Shared overlay cost
+
+Profiling two short scrolls showed that the stationary-control scan spent around two seconds repeatedly accessing OpenCV Mat data inside pixel loops. Cache one typed-array view per sampled frame for the synchronous scan in both versions. There are no OpenCV allocations, awaits or Mat releases inside the scan. Never keep the views across calls or memory growth. Check acquisition counts and detected regions, then repeat both benchmark orders and compare each output to its pre-optimization PNG.

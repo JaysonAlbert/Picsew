@@ -130,3 +130,20 @@ describe("offset matching around controls", () => {
     expect(cleanTemplateColumn(template, [])).toEqual(template);
   });
 });
+
+it("reads each sampled OpenCV data view once without changing detected regions", () => {
+  const frames = recording(true);
+  const reads = frames.map(() => 0);
+  const observed = frames.map(({ cols, rows, data }, index) => ({
+    cols,
+    rows,
+    get data() {
+      reads[index] = reads[index]! + 1;
+      return data;
+    },
+  }));
+  expect(findFloatingOverlays(observed, window)).toEqual(
+    findFloatingOverlays(frames, window),
+  );
+  expect(reads).toEqual(frames.map(() => 1));
+});
