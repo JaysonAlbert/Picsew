@@ -32,6 +32,7 @@ All feature work, bug fixes, and meaningful product changes in this repository s
 
 - Before every commit and again before merging a PR/MR or enabling auto-merge, run `npm run test:video:gate` on the exact proposed code. The Husky pre-commit hook runs the commit check automatically. Verify the PR head and base before merge. If either changes, validate the new merge result before proceeding.
 - Every retained video must pass, including demo.MP4, demo1–demo5, test-video, all private recordings, both codecs of the synthetic overlay fixtures and the orientation fixture. Register new videos with content assertions when adding them.
+- Exercise the default V1 and explicit Web V2 on every scrolling input. Require independent document coverage for each, exact synthetic source checks, and explicit rejection of ambiguous or missing overlap. Check the static orientation control separately. For algorithm changes run both orders of the isolated browser comparison and report timing and peak memory. Keep V1 as the default until a separate promotion decision.
 - Missing fixtures, missing codecs, skipped tests, errors and failures block commit, push and merge. Never bypass the hook, narrow the list, substitute smoke tests, or loosen expected results to pass. Investigate discrepancies against the original video.
 - Keep private recordings and output images local. Public CI cannot replace the complete local run. Record the command, tested revision and results in the PR/MR.
 

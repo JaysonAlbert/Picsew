@@ -276,6 +276,10 @@ export default function App() {
         addProcessingLog,
         canvas,
         (progress) => setProcessProgress(Math.round(progress)),
+        !isNativeIos &&
+          new URLSearchParams(window.location.search).get("algorithm") === "v2"
+          ? "v2"
+          : "v1",
       );
       if (result !== "success") {
         failureCode = result;

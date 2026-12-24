@@ -36,3 +36,25 @@
 
 - 实际改动 — 基于 `6bdfa66` 的 PR #60 工作区。`AGENTS.md` 和 `docs/templates/picsew-improvement-log.md` 规定事前记录、事后评估和历史补记。`scripts/agent/check-improvement-log.mjs` 通过 `package.json`、`.husky/pre-commit` 和 `.github/workflows/deploy.yml` 检查暂存区与 PR 提交。`scripts/agent/check-improvement-log.test.mjs` 用隔离 Git 仓库验证。
 - 结果与证据 — 只暂存改动前记录时，`npm run log:check -- --staged` 拒绝缺少评估的提交。Node 测试 3/3 通过，覆盖漏记、漏路径、改写、重复、历史补记及真实提交差异。首次 lint 发现测试使用未导入的 URL，修正后 `npm run check` 零错误、7 条警告，`npm run test:unit` 71/71 通过，`npm run build` 成功并有体积警告。提交及合并前的全量视频结果随候选提交附在 PR。结构检查无法判断证据真实性，需人工核对。
+
+## 2026-12-24 · web-scroll-02 · 改动前
+
+- 问题与原因 — `web-scroll`。上次修复后仍会把低分跳帧和高分重复列表拼成短图，固定 480 帧还会截断长录屏。单一分数不能证明位置唯一。拟保留现有 Web 默认路径，在显式选用 V2 时先验证整段轨迹，再按文档位置组装。扩充真实录屏内容校验、压力测试和性能对照。
+- 预期 — 能恢复的快滑、回看、反向及长录屏逐行还原，证据不足时报错。两版必须通过所有留存视频的正文、首尾和尺寸检查。记录可比的耗时与内存，不预判性能提升，不自动切换。
+- 环境 — PR #60 的 `eb2f63d`，本机 Chrome、Chromium、WebKit 和真实 OpenCV.js。先用固定种子文档复现旧版失败。对全部实录、合成和方向视频执行双版本检查，至少两轮本地比较。
+
+## 2026-12-24 · web-scroll-02 · 评估后
+
+- 实际改动 — 基于 `eb2f63d` 的本地评审工作区，见 [#61](https://github.com/JaysonAlbert/Picsew/issues/61)。`docs/features/web-algorithm-v2.md` 和 `src/App.tsx` 定义 Web 显式入口。`src/lib/scroll-trajectory.ts` 与 `src/lib/picsew.ts` 实现轨迹估计、补帧、覆盖排序与接缝复核。`src/lib/scroll-v2.test.ts` 验证合成像素。`e2e/document-coverage.ts`、`e2e/algorithm-recordings.spec.ts`、`e2e/floating-overlay.spec.ts` 和 `e2e/video-gate-reporter.ts` 核对两版留存样本。`e2e/video-comparison.ts` 和 `package.json` 提供独立浏览器对照。
+- 结果与证据 — V1 在 12 个压力场景中失败 8 项，V2 通过 12 项。选帧边界试验令 demo3 多一行，取消额外的半屏偏移量后恢复原要求。浏览器关闭卡住和进程识别异常的试验不计入统计。先用 `PICSEW_VIDEO_REVERSE=1 npm run test:video:compare` 完成 20 个动态视频的比较，方向片新增检查因交界混色失败。保留首尾纯色标准，单独验证交界两行的颜色方向与对比度。随后 `npm run test:video:compare` 覆盖 21 个视频，48 项通过、0 跳过。40 组动态输出跨轮逐字节一致。另用 5 个等高缺段反例验证全部被拦截。单元 83 项通过，类型检查和构建通过。Chrome 十段实录平均 7.53 → 7.78 秒，平均峰值 RSS 1786 → 1701 MiB。WebKit 进程树未必包含全部系统进程。保持 V1 默认，待评审。
+
+## 2026-12-24 · web-scroll-03 · 改动前
+
+- 问题与原因 — `web-scroll`。#61 评审版在十段实录上平均慢约 3.3%。对 demo4 分段计时，行特征提取约 877 ms，原分辨率接缝搜索约 4801 ms，组装两遍取帧共 77 次。V2 已有位置预测，仍复用 V1 的全窗搜索和两遍解码。拟按预测约束原图校验并同步复制，保留现有采样密度和置信度要求。
+- 预期 — 同一关键帧只在组装时读取一次，输出与评审版一致。若限窗影响接缝可靠性则撤回限窗。默认 V1 不变。
+- 环境 — 同一 Web 工作区、OpenCV.js、Chrome。本地记录取帧次数、模板匹配和汇总开销，先验证重复读取测试能失败，再逐行验证压力输入、双向运行全部视频并核对 PNG、时间和进程树 RSS。
+
+## 2026-12-24 · web-scroll-03 · 评估后
+
+- 实际改动 — 在 #61 的本地评审版上更新 `docs/features/web-algorithm-v2.md` 和 `AGENTS.md` 的对照要求。`src/lib/picsew.ts` 在原容差内按轨迹预测限窗，V2 在一遍取帧内验证并复制，提前释放行特征。共用合成器直接复制有效区域，复用末帧页脚并释放临时矩阵。V1 仍按原规则全窗搜索和两遍组装。`src/lib/scroll-v2.test.ts` 检查重复读取和重放冲突。
+- 结果与证据 — 优化前同一时间点最多读取 4 次，新增测试失败，改后最多 2 次（分析和组装各一次）。原图重放偏移 30 行时拒绝输出。Chrome 单次分段采样中 demo4 取帧 77 → 38 次，原图匹配 4.80 → 1.45 秒，处理 18.16 → 13.44 秒，demo2 处理 5.42 → 4.26 秒。短合成片未见稳定收益。初次类型检查发现两处 Mat 释放后置空的类型错误，显式标注后 `npm run check` 零错误、7 条原有警告。`npm run test:unit` 85 项和日志测试 3 项通过，`npm run build` 通过并提示包体积。分段试验不能代表整体表现，完整双向比较和候选提交见 PR。真实手机和未知录屏仍需验证。
