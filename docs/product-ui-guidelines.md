@@ -78,6 +78,12 @@ The current native viewer and modular design system are defined in
 The current shared theme and Web viewer adoption are described in
 [shared-technology-theme.md](features/shared-technology-theme.md).
 [web-ui-alignment.md](features/web-ui-alignment.md) records the earlier Web adoption.
+The Web surface adopts the Material Design 3 Expressive tonal palette, shape
+system, and floating docked preview toolbar defined in
+[web-material-3-expressive-ui.md](features/web-material-3-expressive-ui.md),
+while preserving the shared upload → processing → preview journey, contrast
+rules, `>= 44px` touch targets, `>= 75%` mobile preview dominance, and
+unmodified pixel exports.
 Each platform keeps its own implementation and validation evidence while sharing
 this visual contract.
 

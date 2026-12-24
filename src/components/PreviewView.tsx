@@ -114,6 +114,7 @@ export function PreviewView({
           type="button"
           variant="ghost"
           className="product-zoom-toggle"
+          data-zoomed={zoom === 2 ? "true" : "false"}
           onClick={toggleZoom}
           aria-label={
             zoom === 1
@@ -162,42 +163,52 @@ export function PreviewView({
             {t("preview.share.failed")}
           </p>
         )}
-        <div className="product-export-actions">
+        <div
+          className="product-export-actions"
+          role="toolbar"
+          aria-label={t("preview.actions.download")}
+        >
           <Button
             onClick={() => {
               setShareFailed(false);
               void onDownload();
             }}
-            className="app-primary-action"
+            className="app-primary-action product-dock-action"
           >
             <Download aria-hidden="true" />
-            {isNativeSave
-              ? t("preview.actions.save")
-              : t("preview.actions.download")}
+            <span>
+              {isNativeSave
+                ? t("preview.actions.save")
+                : t("preview.actions.download")}
+            </span>
           </Button>
           {canCopy && !isNativeSave && (
             <Button
               type="button"
               onClick={() => void handleCopy()}
               variant="outline"
-              className="app-secondary-action"
+              className="app-secondary-action product-dock-action product-dock-tonal"
             >
               {copied ? (
                 <Check className="h-4 w-4" aria-hidden="true" />
               ) : (
                 <Copy className="h-4 w-4" aria-hidden="true" />
               )}
-              {copied ? t("preview.actions.copied") : t("preview.actions.copy")}
+              <span>
+                {copied
+                  ? t("preview.actions.copied")
+                  : t("preview.actions.copy")}
+              </span>
             </Button>
           )}
           {canShare && (
             <Button
               onClick={handleShare}
               variant="outline"
-              className="app-secondary-action"
+              className="app-secondary-action product-dock-action product-dock-tonal"
             >
               <Share2 aria-hidden="true" />
-              {t("preview.actions.share")}
+              <span>{t("preview.actions.share")}</span>
             </Button>
           )}
         </div>

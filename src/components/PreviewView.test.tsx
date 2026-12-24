@@ -34,6 +34,9 @@ describe("PreviewView", () => {
 
     expect(markup).toContain('data-testid="preview-stage-card"');
     expect(markup).toContain('data-testid="preview-action-bar"');
+    expect(markup).toContain('role="toolbar"');
+    expect(markup).toContain("1×");
+    expect(markup).toContain("preview.actions.zoomIn");
     expect(markup).not.toContain("preview.details.title");
     expect(markup).not.toContain("<details open");
     expect(markup).toContain("preview.actions.save");

@@ -636,15 +636,36 @@ test("precision studio fixes feedback buttons, anchored menu, theme toggle, and 
     path: testInfo.outputPath("precision-desktop-feedback.png"),
   });
 
-  // Return to upload and test preview header zoom toggle button
+  // Return to upload and test M3 ready thumbnail, processing segments, and centered preview reading width
   await page.getByRole("button", { name: /back/i }).click();
   await selectRecording(page);
+  await expect(page.locator(".product-video-thumb")).toBeVisible();
+  await expect(page.locator(".product-meta-chip")).toHaveCount(3);
+  await page.screenshot({
+    path: testInfo.outputPath("m3-desktop-upload-ready.png"),
+  });
   await page
     .getByRole("button", { name: "Create screenshot", exact: true })
     .click();
+  await expect(page.getByRole("progressbar")).toHaveAttribute(
+    "aria-valuenow",
+    "64",
+  );
+  await expect(page.locator(".product-seg-pill")).toHaveCount(4);
+  const procBox = await page.getByTestId("processing-stage-card").boundingBox();
+  expect(procBox).not.toBeNull();
+  expect(procBox!.height).toBeLessThanOrEqual(360);
+  await page.screenshot({
+    path: testInfo.outputPath("m3-desktop-processing.png"),
+  });
   const image = page.getByRole("img", { name: "Generated long screenshot" });
   await expect(image).toBeVisible();
   const fitted = await image.boundingBox();
+  expect(fitted).not.toBeNull();
+  expect(fitted!.width).toBeLessThanOrEqual(520);
+  await page.screenshot({
+    path: testInfo.outputPath("m3-desktop-preview.png"),
+  });
   await page.getByRole("button", { name: "Zoom to 2×", exact: true }).click();
   await expect
     .poll(async () => (await image.boundingBox())!.width)

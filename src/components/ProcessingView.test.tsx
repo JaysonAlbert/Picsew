@@ -15,6 +15,10 @@ describe("ProcessingView", () => {
     expect(markup).toContain('data-testid="processing-stage-card"');
     expect(markup).toContain('role="progressbar"');
     expect(markup).toContain('aria-valuenow="64"');
+    expect(markup).toContain("product-progress-stop");
+    expect(markup).toContain("product-seg-bar");
+    expect(markup.match(/class="product-seg-pill/g)).toHaveLength(4);
+    expect(markup).toContain("processing.milestones.select");
     expect(markup).toContain("processing.title");
     expect(markup).toContain("processing.keepOpen");
   });

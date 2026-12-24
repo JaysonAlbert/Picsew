@@ -1,5 +1,12 @@
 import { useState, useRef, useEffect } from "react";
-import { ChevronLeft, Moon, ScanLine, Sun } from "lucide-react";
+import {
+  ChevronLeft,
+  Moon,
+  ScanLine,
+  ShieldCheck,
+  Sparkles,
+  Sun,
+} from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Toaster, toast } from "sonner";
 import { AppUtilityMenu } from "./components/AppUtilityMenu";
@@ -426,7 +433,7 @@ export default function App() {
 
   return (
     <div
-      className={`product-shell ${isPreview ? "product-shell--preview" : ""} ${isUploadRoute ? "product-shell--upload" : ""} ${isNativeIos ? "ios-app-shell" : ""}`}
+      className={`product-shell ${isPreview ? "product-shell--preview" : ""} ${isUploadRoute ? "product-shell--upload" : ""} ${currentView === "main" && currentStep === "processing" ? "product-shell--processing" : ""} ${isNativeIos ? "ios-app-shell" : ""}`}
     >
       <SEO
         title={t("app.title")}
@@ -453,7 +460,8 @@ export default function App() {
                 </span>
                 <span>{t("app.brandTitle")}</span>
                 <span className="product-brand-badge">
-                  {t("app.brandBadge")}
+                  <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{t("app.brandBadge")}</span>
                 </span>
               </div>
               <div className="product-header-actions">
@@ -507,15 +515,18 @@ export default function App() {
             <div className="product-upload-intro">
               <div className="product-heading">
                 <span className="product-intro-eyebrow">
-                  {t("upload.desktopOverview.eyebrow")}
+                  <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{t("upload.desktopOverview.eyebrow")}</span>
                 </span>
                 <h1>{t("app.routes.upload.title")}</h1>
                 <p>{t("app.routes.upload.subtitle")}</p>
               </div>
               <ol className="product-studio-steps" aria-hidden="true">
-                {overviewSteps.map((step) => (
+                {overviewSteps.map((step, index) => (
                   <li key={step.index} className="product-studio-step">
-                    <span className="product-studio-step-num">
+                    <span
+                      className={`product-studio-step-num product-studio-step-num--${index + 1}`}
+                    >
                       {step.index}
                     </span>
                     <div className="min-w-0 flex-1">

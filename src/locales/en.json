@@ -177,8 +177,14 @@
     },
     "readyTitle": "Ready to create",
     "chooseVideo": "Choose video",
+    "replaceVideo": "Replace video",
     "clearSelection": "Clear selection",
-    "previewVideo": "Preview recording"
+    "previewVideo": "Preview recording",
+    "chips": {
+      "format": "MP4 / MOV",
+      "dragDrop": "Drag & drop",
+      "paste": "Ctrl / ⌘ + V paste"
+    }
   },
   "processing": {
     "title": "Creating your long screenshot",

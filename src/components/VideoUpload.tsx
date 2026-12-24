@@ -2,10 +2,12 @@ import type { VideoSelectionSource } from "../lib/analytics-events";
 import { useEffect, useRef, useState, type Ref } from "react";
 import {
   Check,
-  Film,
   FolderOpen,
   Images,
-  Lock,
+  Play,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
   UploadCloud,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -33,6 +35,38 @@ interface VideoUploadProps {
   isPickingNativeVideo?: boolean;
   onPickFromPhotos?: () => Promise<void>;
   onPickFromFiles?: () => Promise<void>;
+}
+
+function ScrollRecordingIcon() {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width="32"
+      height="32"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect x="5.5" y="2.5" width="13" height="19" rx="3" strokeWidth="1.8" />
+      <polygon
+        points="10.2 7.8 15.2 10.7 10.2 13.6 10.2 7.8"
+        fill="currentColor"
+        stroke="none"
+      />
+      <path d="m9.5 16.5 2.5 2.2 2.5-2.2" strokeWidth="1.7" />
+    </svg>
+  );
+}
+
+function formatDurationClock(seconds: number): string {
+  const total = Math.max(0, Math.round(seconds));
+  const mins = Math.floor(total / 60);
+  const secs = total % 60;
+  return `${mins}:${secs.toString().padStart(2, "0")}`;
 }
 
 export function VideoUpload({
@@ -166,8 +200,75 @@ export function VideoUpload({
     videoMetadata.width > 0 &&
     videoMetadata.height > 0;
 
+  const statusTone = recordingUnreadable
+    ? "error"
+    : recordingStatus === "ready"
+      ? "ready"
+      : "checking";
+
+  const pickerButtons = (variant: "empty" | "selected") =>
+    supportsNativeImport ? (
+      <>
+        <Button
+          type="button"
+          variant="outline"
+          className={
+            variant === "empty" ? "app-tonal-action" : "app-secondary-action"
+          }
+          disabled={isPickingNativeVideo}
+          ref={videoPickerRef}
+          onClick={(event) => {
+            event.stopPropagation();
+            void onPickFromPhotos?.();
+          }}
+        >
+          <Images aria-hidden="true" />
+          <span>{t("upload.native.fromPhotos")}</span>
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          className={
+            variant === "empty" ? "app-tonal-action" : "app-secondary-action"
+          }
+          disabled={isPickingNativeVideo}
+          onClick={(event) => {
+            event.stopPropagation();
+            void onPickFromFiles?.();
+          }}
+        >
+          <FolderOpen aria-hidden="true" />
+          <span>{t("upload.native.fromFiles")}</span>
+        </Button>
+      </>
+    ) : (
+      <Button
+        type="button"
+        variant="outline"
+        className={
+          variant === "empty" ? "app-tonal-action" : "app-secondary-action"
+        }
+        ref={videoPickerRef}
+        onClick={(event) => {
+          event.stopPropagation();
+          fileInputRef.current?.click();
+        }}
+      >
+        {variant === "empty" ? (
+          <UploadCloud className="h-4.5 w-4.5" aria-hidden="true" />
+        ) : (
+          <RefreshCw className="h-4 w-4" aria-hidden="true" />
+        )}
+        <span>
+          {t(
+            variant === "empty" ? "upload.chooseVideo" : "upload.replaceVideo",
+          )}
+        </span>
+      </Button>
+    );
+
   return (
-    <div className="product-route">
+    <div className="product-route product-upload-route">
       <Card
         data-testid="upload-stage-card"
         className={`app-stage-card product-upload-stage ${isDragging ? "product-upload-stage--dragging" : ""}`}
@@ -176,7 +277,7 @@ export function VideoUpload({
         onDrop={handleDrop}
       >
         <div
-          className={`product-source ${isDragging ? "product-source-active" : ""} ${selectedVideo && recordingStatus === "ready" ? "product-source-ready" : ""}`}
+          className={`product-source ${isDragging ? "product-source-active" : ""} ${selectedVideo ? "product-source-selected" : ""} ${selectedVideo && recordingStatus === "ready" ? "product-source-ready" : ""} ${recordingUnreadable ? "product-source-error" : ""}`}
           data-testid="upload-dropzone"
           onClick={() => {
             if (!supportsNativeImport && !selectedVideo) {
@@ -184,94 +285,98 @@ export function VideoUpload({
             }
           }}
         >
-          <div
-            className={`product-source-icon ${selectedVideo && recordingStatus === "ready" ? "product-source-icon--ready" : ""}`}
-            aria-hidden="true"
-          >
-            {selectedVideo && recordingStatus === "ready" ? (
-              <Check />
-            ) : isDragging ? (
-              <UploadCloud />
-            ) : (
-              <Film />
-            )}
-          </div>
-          <h2>{t(sourceTitle)}</h2>
           {selectedVideo ? (
-            <div className="product-selected-meta">
-              <p className="product-file-name">{selectedVideo.name}</p>
-              <div className="product-meta-chips">
-                <span className="product-meta-chip">
-                  {(selectedVideo.size / 1024 / 1024).toFixed(2)} MB
+            <>
+              <div className="product-video-thumb" aria-hidden="true">
+                <div className="product-video-thumb-notch" />
+                <div className="product-video-thumb-screen">
+                  <div className="product-vt-bar" />
+                  <div className="product-vt-bubble product-vt-left" />
+                  <div className="product-vt-bubble product-vt-right" />
+                  <div className="product-vt-card" />
+                  <div className="product-vt-bubble product-vt-left product-vt-short" />
+                  <div className="product-vt-bubble product-vt-right product-vt-short" />
+                </div>
+                <span className="product-video-thumb-play">
+                  <Play className="h-3.5 w-3.5 fill-current" />
                 </span>
                 {hasDuration && (
-                  <span className="product-meta-chip">
-                    {t("upload.meta.duration", {
-                      seconds: videoMetadata!.durationSeconds!.toFixed(1),
-                    })}
-                  </span>
-                )}
-                {hasResolution && (
-                  <span className="product-meta-chip">
-                    {t("upload.meta.resolution", {
-                      width: videoMetadata!.width,
-                      height: videoMetadata!.height,
-                    })}
+                  <span className="product-video-thumb-duration">
+                    {formatDurationClock(videoMetadata!.durationSeconds!)}
                   </span>
                 )}
               </div>
-            </div>
+              <div className="product-selected-meta">
+                <span
+                  className={`product-ready-pill product-ready-pill--${statusTone}`}
+                >
+                  {recordingStatus === "ready" && (
+                    <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                  <span>{t(sourceTitle)}</span>
+                </span>
+                <h2 className="product-file-name">{selectedVideo.name}</h2>
+                <div className="product-meta-chips">
+                  <span className="product-meta-chip">
+                    {(selectedVideo.size / 1024 / 1024).toFixed(2)} MB
+                  </span>
+                  {hasDuration && (
+                    <span className="product-meta-chip">
+                      {t("upload.meta.duration", {
+                        seconds: videoMetadata!.durationSeconds!.toFixed(1),
+                      })}
+                    </span>
+                  )}
+                  {hasResolution && (
+                    <span className="product-meta-chip">
+                      {t("upload.meta.resolution", {
+                        width: videoMetadata!.width,
+                        height: videoMetadata!.height,
+                      })}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </>
           ) : (
             <>
-              <p className="product-caption">
-                {t(
-                  isDragging ? "upload.dragDropActive" : "upload.supportFormat",
-                )}
-              </p>
-              {!supportsNativeImport && !isDragging && (
-                <p className="product-drop-hint">{t("upload.pasteHint")}</p>
+              <div className="product-source-icon" aria-hidden="true">
+                {isDragging ? <UploadCloud /> : <ScrollRecordingIcon />}
+              </div>
+              <h2>{t(sourceTitle)}</h2>
+              {isDragging ? (
+                <p className="product-caption">{t("upload.dragDropActive")}</p>
+              ) : (
+                <div className="product-assist-chips">
+                  <span className="product-meta-chip">
+                    {t("upload.chips.format")}
+                  </span>
+                  {!supportsNativeImport && (
+                    <>
+                      <span className="product-meta-chip product-chip-desktop-only">
+                        {t("upload.chips.dragDrop")}
+                      </span>
+                      <span className="product-meta-chip product-chip-desktop-only">
+                        {t("upload.chips.paste")}
+                      </span>
+                    </>
+                  )}
+                  <span className="product-meta-chip product-chip-mobile-only">
+                    {t("app.brandBadge")}
+                  </span>
+                </div>
               )}
+              <div className="product-source-actions product-source-actions--empty">
+                {pickerButtons("empty")}
+              </div>
             </>
           )}
         </div>
-        <div className="product-source-actions">
-          {supportsNativeImport ? (
-            <>
-              <Button
-                type="button"
-                variant="outline"
-                className="app-secondary-action"
-                disabled={isPickingNativeVideo}
-                ref={videoPickerRef}
-                onClick={() => void onPickFromPhotos?.()}
-              >
-                <Images aria-hidden="true" />
-                {t("upload.native.fromPhotos")}
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                className="app-secondary-action"
-                disabled={isPickingNativeVideo}
-                onClick={() => void onPickFromFiles?.()}
-              >
-                <FolderOpen aria-hidden="true" />
-                {t("upload.native.fromFiles")}
-              </Button>
-            </>
-          ) : (
-            <Button
-              type="button"
-              variant="outline"
-              className="app-secondary-action"
-              ref={videoPickerRef}
-              onClick={() => fileInputRef.current?.click()}
-            >
-              <UploadCloud className="h-4 w-4" aria-hidden="true" />
-              {t("upload.chooseVideo")}
-            </Button>
-          )}
-        </div>
+        {selectedVideo && (
+          <div className="product-source-actions product-source-actions--selected">
+            {pickerButtons("selected")}
+          </div>
+        )}
         {selectedVideo && recordingStatus === "ready" && videoPreviewUrl && (
           <details className="product-details product-video-details">
             <summary>{t("upload.previewVideo")}</summary>
@@ -292,7 +397,7 @@ export function VideoUpload({
         />
       </Card>
       <p className="product-caption product-privacy">
-        <Lock className="product-privacy-icon" aria-hidden="true" />
+        <ShieldCheck className="product-privacy-icon" aria-hidden="true" />
         <span>{t("upload.localProcessingHint")}</span>
       </p>
       <div data-testid="upload-action-tray" className="app-actions-tray">
@@ -301,22 +406,27 @@ export function VideoUpload({
             {t(feedback)}
           </p>
         )}
-        <Button
-          onClick={engineFailed ? onReload : onStartProcessing}
-          disabled={!engineFailed && !canCreate}
-          className="app-primary-action"
-        >
-          {t(engineFailed ? "upload.reloadPage" : actionLabel)}
-        </Button>
-        {selectedVideo && (
+        <div className="product-primary-row">
           <Button
-            variant="ghost"
-            onClick={handleClearVideo}
-            className="app-secondary-action product-clear"
+            onClick={engineFailed ? onReload : onStartProcessing}
+            disabled={!engineFailed && !canCreate}
+            className="app-primary-action"
           >
-            {t("upload.clearSelection")}
+            {canCreate && !engineFailed && (
+              <Sparkles className="h-4 w-4" aria-hidden="true" />
+            )}
+            <span>{t(engineFailed ? "upload.reloadPage" : actionLabel)}</span>
           </Button>
-        )}
+          {selectedVideo && (
+            <Button
+              variant="ghost"
+              onClick={handleClearVideo}
+              className="app-secondary-action product-clear"
+            >
+              {t("upload.clearSelection")}
+            </Button>
+          )}
+        </div>
       </div>
     </div>
   );
