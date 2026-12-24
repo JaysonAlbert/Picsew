@@ -1,10 +1,9 @@
 import { test, expect, type Page } from "@playwright/test";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { existsSync } from "node:fs";
 
 const repoRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
-const demoVideoPath = path.join(repoRoot, "demo.mp4");
+const demoVideoPath = path.join(repoRoot, "demo.MP4");
 const testVideoPath = path.join(repoRoot, "test-video.mp4");
 const runVideoE2E = process.env.PICSEW_VIDEO_E2E === "1";
 const videoE2ESkipReason =
@@ -12,29 +11,29 @@ const videoE2ESkipReason =
 const onboardingStorageKey = "picsew:onboarding-seen:v1";
 const demoVideoExpectations = [
   {
-    fileName: "demo.mp4",
-    videoPath: path.join(repoRoot, "demo.mp4"),
+    fileName: "demo.MP4",
+    videoPath: demoVideoPath,
     stats: { lowResFrames: 42, candidateKeyframes: 4, finalKeyframes: 4 },
   },
   {
     fileName: "demo1.mp4",
     videoPath: path.join(repoRoot, "demo1.mp4"),
-    stats: { lowResFrames: 97, candidateKeyframes: 12, finalKeyframes: 12 },
+    stats: { lowResFrames: 97, candidateKeyframes: 19, finalKeyframes: 19 },
   },
   {
     fileName: "demo2.mp4",
     videoPath: path.join(repoRoot, "demo2.mp4"),
-    stats: { lowResFrames: 117, candidateKeyframes: 12, finalKeyframes: 12 },
+    stats: { lowResFrames: 117, candidateKeyframes: 32, finalKeyframes: 32 },
   },
   {
     fileName: "demo3.mp4",
     videoPath: path.join(repoRoot, "demo3.mp4"),
-    stats: { lowResFrames: 64, candidateKeyframes: 8, finalKeyframes: 7 },
+    stats: { lowResFrames: 64, candidateKeyframes: 9, finalKeyframes: 8 },
   },
   {
     fileName: "demo4.mp4",
     videoPath: path.join(repoRoot, "demo4.mp4"),
-    stats: { lowResFrames: 163, candidateKeyframes: 31, finalKeyframes: 31 },
+    stats: { lowResFrames: 163, candidateKeyframes: 38, finalKeyframes: 38 },
   },
 ] as const;
 
@@ -309,22 +308,13 @@ test.describe("Picsew", () => {
     page,
   }) => {
     test.skip(!runVideoE2E, videoE2ESkipReason);
-    // Optional local asset (*.mp4 may be gitignored); CI runs smoke test only.
-    test.skip(!existsSync(demoVideoPath), "demo.mp4 not found at project root");
-
-    await runVideoProcessingTest(page, demoVideoPath, "demo.mp4");
+    await runVideoProcessingTest(page, demoVideoPath, "demo.MP4");
   });
 
   test("[video] test-video.mp4: upload through processing to preview", async ({
     page,
   }) => {
     test.skip(!runVideoE2E, videoE2ESkipReason);
-    // Optional local asset
-    test.skip(
-      !existsSync(testVideoPath),
-      "test-video.mp4 not found at project root",
-    );
-
     await runVideoProcessingTest(page, testVideoPath, "test-video.mp4");
   });
 
@@ -333,11 +323,6 @@ test.describe("Picsew", () => {
       page,
     }) => {
       test.skip(!runVideoE2E, videoE2ESkipReason);
-      test.skip(
-        !existsSync(videoPath),
-        `${fileName} not found at project root`,
-      );
-
       const result = await runVideoProcessingTest(
         page,
         videoPath,

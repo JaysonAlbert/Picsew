@@ -1,8 +1,66 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Locator } from "@playwright/test";
 import { existsSync, writeFileSync } from "node:fs";
-import path from "node:path";
+import { recordingPath } from "./video-fixtures";
 
 const runRecordings = process.env.PICSEW_VIDEO_E2E === "1";
+
+// Scroll distances measured independently in the source at stationary pauses.
+// The two paused chat recordings use overlapping bands through the footer.
+// The smaller desktop recordings use landmarks between fast flicks.
+type ScrollSample = [seconds: number, offset: number];
+const scrollSamples: Record<string, ScrollSample[]> = {
+  "demo1.mp4": [
+    [0.5, 0],
+    [4.65, 515],
+    [7.05, 1426],
+    [9.8, 2576],
+    [10.5, 3195],
+    [12.1, 3940],
+    [14, 5231],
+    [15.6, 5657],
+  ],
+  "demo2.mp4": [
+    [0.5, 0],
+    [3, 652],
+    [4.6, 1798],
+    [5.4, 2460],
+    [6.7, 3691],
+    [9.1, 4862],
+    [9.8, 5197],
+    [12.85, 7312],
+    [17.1, 10600],
+    [18.8, 10898],
+  ],
+  "fixtures/recordings/scroll-2026-12-24-08-26-48.mp4": [
+    [0.5, 0],
+    [2, 602],
+    [3.5, 1250],
+    [4.75, 1831],
+    [5.75, 2268],
+    [6.75, 2858],
+    [8, 3296],
+  ],
+  "fixtures/recordings/scroll-2026-12-24-08-28-04.mp4": [
+    [0.5, 0],
+    [3, 690],
+    [5, 1455],
+    [8, 2223],
+    [10, 2968],
+    [12.25, 3256],
+  ],
+};
+
+// Native dimensions plus travel measured over consecutive original frames.
+const documentSizes: Record<string, [number, number]> = {
+  "demo.MP4": [1206, 5004],
+  "demo1.mp4": [1018, 6601],
+  "demo2.mp4": [880, 11842],
+  "demo3.mp4": [1206, 7568],
+  "demo4.mp4": [1206, 30707],
+  "demo5.mp4": [1206, 12027],
+  "test-video.mp4": [756, 1885],
+  "fixtures/recordings/floating-arrow-2026-10-01.mp4": [1206, 8108],
+};
 
 test.describe("existing real recording outputs [video]", () => {
   // Local codec recordings are explicitly opt-in and include ignored user samples.
@@ -12,19 +70,20 @@ test.describe("existing real recording outputs [video]", () => {
     "Opt in with PICSEW_VIDEO_E2E=1 and a codec-capable browser.",
   );
   for (const fileName of [
-    "demo.mp4",
-    "demo1.mp4",
-    "demo2.mp4",
-    "demo3.mp4",
-    "demo4.mp4",
-    "demo5.mp4",
-    "test-video.mp4",
-    "fixtures/recordings/floating-arrow-2026-10-01.mp4",
+    ...Object.keys(documentSizes),
+    ...Object.keys(scrollSamples).filter((name) => !documentSizes[name]),
   ]) {
-    test(`${fileName} completes with a nonempty stitched image`, async ({
-      page,
-    }, testInfo) => {
-      const videoPath = path.resolve(fileName);
+    const samples = scrollSamples[fileName];
+    const check = samples
+      ? "preserves continuous text through the footer"
+      : "preserves the measured document extent";
+
+    test(`${fileName} ${check}`, async ({ page }, testInfo) => {
+      const videoPath = recordingPath(fileName);
+      testInfo.annotations.push({ type: "video", description: fileName });
+      await page.route("**/__recording_reference", (route) =>
+        route.fulfill({ path: videoPath }),
+      );
       expect(
         existsSync(videoPath),
         `Required local recording missing: ${fileName}`,
@@ -65,7 +124,9 @@ test.describe("existing real recording outputs [video]", () => {
           // Match its upper glyph too: a cropped duplicate is still a defect.
           const source = document.createElement("video");
           source.muted = true;
-          source.src = `/${fileName}`;
+          source.src = URL.createObjectURL(
+            await (await fetch("/__recording_reference")).blob(),
+          );
           await new Promise<void>((resolve, reject) => {
             source.onloadeddata = () => resolve();
             source.onerror = () =>
@@ -108,6 +169,7 @@ test.describe("existing real recording outputs [video]", () => {
               hits.push(y);
           }
           arrowRows = hits.filter((y, i) => i === 0 || y > hits[i - 1]! + 2);
+          URL.revokeObjectURL(source.src);
           source.removeAttribute("src");
           source.load();
         }
@@ -145,6 +207,12 @@ test.describe("existing real recording outputs [video]", () => {
           2,
         ),
       );
+      const expected = documentSizes[fileName] ?? [
+        1206,
+        2622 + samples!.at(-1)![1],
+      ];
+      expect([output.width, output.height]).toEqual(expected);
+      await checkScrollSamples(result, samples);
       // Only this source has a measured fixed-arrow oracle. Its final footer
       // control lacks a clean source; repeated body controls must be absent.
       expect(output.arrowRows).toHaveLength(
@@ -153,4 +221,94 @@ test.describe("existing real recording outputs [video]", () => {
       expect(output.arrowRows.every((y) => y > output.height - 600)).toBe(true);
     });
   }
+});
+
+async function checkScrollSamples(
+  result: Locator,
+  samples: ScrollSample[] | undefined,
+) {
+  if (!samples) return;
+
+  const errors = await result.evaluate(async (image, samples) => {
+    const source = document.createElement("video");
+    source.muted = true;
+    const blob = await (await fetch("/__recording_reference")).blob();
+    source.src = URL.createObjectURL(blob);
+    const canvas = document.createElement("canvas");
+    const desktop = (image as HTMLImageElement).naturalWidth < 1100;
+    const top = desktop ? 290 : 700;
+    canvas.width = (image as HTMLImageElement).naturalWidth - 146;
+    canvas.height = 2000;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
+    const errors = [];
+    for (const [time, offset] of samples) {
+      await new Promise<void>((resolve, reject) => {
+        source.onseeked = () => resolve();
+        source.onerror = () => reject(new Error("Cannot decode scroll sample"));
+        source.currentTime = time;
+      });
+      // Avoid viewport chrome and the moving scroll indicator. Include
+      // the fixed footer only at the final resting position.
+      const height = desktop ? 340 : time === samples.at(-1)![0] ? 1900 : 1200;
+      ctx.drawImage(source, -73, -top);
+      const expected = ctx.getImageData(0, 0, canvas.width, height).data;
+      // Desktop recordings have fractional-pixel text motion. Allow two
+      // rows of sampling variation, keeping the exact total-height check.
+      const margin = desktop ? 2 : 0;
+      ctx.drawImage(image as HTMLImageElement, -73, -top - offset + margin);
+      const actual = ctx.getImageData(
+        0,
+        0,
+        canvas.width,
+        height + margin * 2,
+      ).data;
+      let best = Infinity;
+      for (let row = 0; row <= margin * 2; row++) {
+        let error = 0;
+        const start = row * canvas.width * 4;
+        for (let i = 0; i < expected.length; i += 4)
+          error += Math.abs(actual[start + i]! - expected[i]!);
+        best = Math.min(best, error / (expected.length / 4));
+      }
+      errors.push(best);
+    }
+    URL.revokeObjectURL(source.src);
+    return errors;
+  }, samples);
+  for (const [i, error] of errors.entries())
+    expect(error, `Source band at ${samples[i]![0]}s`).toBeLessThan(7);
+}
+
+test("media orientation [video] decodes red above blue", async ({
+  page,
+}, testInfo) => {
+  // eslint-disable-next-line playwright/no-skipped-test -- enabled by the required video gate
+  test.skip(!runRecordings, "Requires an MP4-capable browser.");
+  const file = "fixtures/media-orientation/red-top-blue-bottom.mp4";
+  testInfo.annotations.push({ type: "video", description: file });
+  await page.goto("/");
+  const rows = await page.evaluate(async (file) => {
+    const video = document.createElement("video");
+    await new Promise<void>((resolve, reject) => {
+      video.onloadedmetadata = () => {
+        video.currentTime = 0.5;
+      };
+      video.onseeked = () => resolve();
+      video.onerror = () =>
+        reject(new Error("Cannot decode orientation fixture"));
+      video.src = "/" + file;
+    });
+    const canvas = document.createElement("canvas");
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const ctx = canvas.getContext("2d")!;
+    ctx.drawImage(video, 0, 0);
+    return [0, canvas.height - 1].map((y) =>
+      Array.from(ctx.getImageData(0, y, 1, 1).data),
+    );
+  }, file);
+  expect(rows[0]![0]).toBeGreaterThan(220);
+  expect(rows[0]![2]).toBeLessThan(30);
+  expect(rows[1]![2]).toBeGreaterThan(220);
+  expect(rows[1]![0]).toBeLessThan(30);
 });
