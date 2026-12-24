@@ -1,3 +1,9 @@
+import {
+  summarize,
+  trajectory,
+  type Position,
+  type Sample,
+} from "./scroll-trajectory";
 import { getOpenCV } from "./opencv";
 import {
   findFloatingOverlays,
@@ -225,6 +231,23 @@ const extractFrames = async (
   }
 };
 
+type Cv = Awaited<ReturnType<typeof getOpenCV>>;
+type Mat = InstanceType<Cv["Mat"]>;
+
+function addMotion(cv: Cv, accumulator: Mat, a: Mat, b: Mat) {
+  const diff = new cv.Mat();
+  const votes = new cv.Mat();
+  try {
+    cv.absdiff(a, b, diff);
+    cv.threshold(diff, diff, 30, 255, cv.THRESH_BINARY);
+    diff.convertTo(votes, cv.CV_32F);
+    cv.add(accumulator, votes, accumulator);
+  } finally {
+    diff.delete();
+    votes.delete();
+  }
+}
+
 const findRefinedScrollingWindow = async (
   lowResGrayFrames: any[],
   addLog: (message: string) => void,
@@ -243,30 +266,20 @@ const findRefinedScrollingWindow = async (
     lowResGrayFrames[0].cols,
     cv.CV_32F,
   );
-
-  for (let i = 0; i < lowResGrayFrames.length - 1; i++) {
-    // 检查当前帧和下一帧是否有效
-    if (!lowResGrayFrames[i] || !lowResGrayFrames[i + 1]) {
-      addLog(`Warning: Invalid frame at index ${i}, skipping`);
-      continue;
-    }
-
-    const diff = new cv.Mat();
-    cv.absdiff(lowResGrayFrames[i], lowResGrayFrames[i + 1], diff);
-
-    const thresh = new cv.Mat();
-    cv.threshold(diff, thresh, 30, 255, cv.THRESH_BINARY);
-
-    const thresh32F = new cv.Mat();
-    thresh.convertTo(thresh32F, cv.CV_32F);
-
-    cv.add(motionAccumulator, thresh32F, motionAccumulator);
-
-    diff.delete();
-    thresh.delete();
-    thresh32F.delete();
-  }
-
+  for (let i = 1; i < lowResGrayFrames.length; i++)
+    addMotion(
+      cv,
+      motionAccumulator,
+      lowResGrayFrames[i - 1],
+      lowResGrayFrames[i],
+    );
+  return motionWindow(cv, motionAccumulator, addLog);
+};
+function motionWindow(
+  cv: Cv,
+  motionAccumulator: Mat,
+  addLog: (s: string) => void,
+) {
   cv.normalize(motionAccumulator, motionAccumulator, 0, 255, cv.NORM_MINMAX);
   const motionMask = new cv.Mat();
   cv.threshold(motionAccumulator, motionMask, 50, 255, cv.THRESH_BINARY);
@@ -301,7 +314,7 @@ const findRefinedScrollingWindow = async (
     motionMask.delete();
     return null;
   }
-  const frameWidth = lowResGrayFrames[0].cols;
+  const frameWidth = motionMask.cols;
 
   // Paragraph gaps can split a scrolling page into separate contours.
   // Extend a short contour only across nearby rows with widespread motion.
@@ -337,11 +350,7 @@ const findRefinedScrollingWindow = async (
     height: boundingRect.height * scaleFactor,
   };
 
-  const outsideMask = cv.Mat.ones(
-    lowResGrayFrames[0].rows,
-    lowResGrayFrames[0].cols,
-    cv.CV_8U,
-  );
+  const outsideMask = cv.Mat.ones(motionMask.rows, motionMask.cols, cv.CV_8U);
   outsideMask.setTo(new cv.Scalar(255));
   const roi = new cv.Rect(0, boundingRect.y, frameWidth, boundingRect.height);
   const outsideMaskRoi = outsideMask.roi(roi);
@@ -364,7 +373,7 @@ const findRefinedScrollingWindow = async (
   motionMask.delete();
 
   return { refinedWindow, originalFullWidthWindow, outsideMask };
-};
+}
 
 // Match a strip against the same columns in the next frame. All coordinates
 // are in the supplied frames' resolution, including the returned displacement.
@@ -584,6 +593,7 @@ const stitchKeyframes = async (
   candidateKeyframeIndices: number[],
   addLog: (message: string) => void,
   updateProgress: (progress: number) => void,
+  plan?: Position[],
 ): Promise<any> => {
   addLog("Extracting full-resolution keyframes only...");
   const cv = await getOpenCV();
@@ -668,10 +678,12 @@ const stitchKeyframes = async (
   }
 
   const overlays = findFloatingOverlays(
-    lowResGray.slice(
-      orderedKeyframeIndices[0],
-      orderedKeyframeIndices[orderedKeyframeIndices.length - 1]! + 1,
-    ),
+    plan
+      ? lowResGray
+      : lowResGray.slice(
+          orderedKeyframeIndices[0],
+          orderedKeyframeIndices[orderedKeyframeIndices.length - 1]! + 1,
+        ),
     scaleRect(refinedWindow, 0.5),
   ).map((rect) =>
     clampRectToFrame(
@@ -688,7 +700,7 @@ const stitchKeyframes = async (
   videoElement.pause();
 
   const frameInterval = 1 / FRAME_RATE;
-  const totalPasses = 2;
+  const totalPasses = plan ? 1 : 2;
   const updateDecodeProgress = (
     passIndex: number,
     itemIndex: number,
@@ -703,7 +715,7 @@ const stitchKeyframes = async (
     return cv.matFromImageData(
       await readVideoFrame(
         videoElement,
-        frameIndex * frameInterval,
+        plan?.[frameIndex]?.time ?? frameIndex * frameInterval,
         context,
         canvas.width,
         canvas.height,
@@ -780,26 +792,17 @@ const stitchKeyframes = async (
       return null;
     }
 
-    let previousFrame = await decodeMatAtIndex(firstIndex);
-    const frameWidth = previousFrame.cols;
-    const frameHeight = previousFrame.rows;
-    const frameType = previousFrame.type();
-    const headerHeight = y;
-    const footerHeight = Math.max(0, frameHeight - (y + height));
-
-    const offsets: {
-      v_offset: number;
-      h_offset: number;
-      recoverySafe: boolean;
-    }[] = [];
-    for (let i = 1; i < orderedKeyframeIndices.length; i++) {
-      const frameIndex = orderedKeyframeIndices[i];
-      if (frameIndex === undefined) {
-        continue;
-      }
-
-      const currentFrame = await decodeMatAtIndex(frameIndex);
-
+    recoveryFrame = await decodeMatAtIndex(firstIndex);
+    const frameWidth = recoveryFrame.cols;
+    const frameHeight = recoveryFrame.rows;
+    const frameType = recoveryFrame.type();
+    const footerHeight = frameHeight - (y + height);
+    const tolerance = (delta: number) => Math.max(3, delta * 0.01);
+    const measureSeam = (
+      previousFrame: Mat,
+      currentFrame: Mat,
+      expected?: number,
+    ) => {
       const align = (templateHeight: number) => {
         const original = {
           x,
@@ -808,14 +811,22 @@ const stitchKeyframes = async (
           height: templateHeight,
         };
         const clear = cleanTemplateColumn(original, overlays);
+        const strip = clear ?? original;
+        let search = refinedWindowForStitch;
+        if (expected !== undefined) {
+          // Only these original-resolution candidates can satisfy the trajectory.
+          const pad = tolerance(expected);
+          const top = Math.max(y, Math.floor(strip.y - expected - pad));
+          const bottom = Math.min(
+            y + height,
+            Math.ceil(strip.y - expected + pad) + strip.height,
+          );
+          if (bottom - top <= strip.height)
+            return { score: 0, offset: 0, horizontal: 0, clearTemplate: clear };
+          search = { ...search, y: top, height: bottom - top };
+        }
         return {
-          ...matchStrip(
-            cv,
-            previousFrame,
-            currentFrame,
-            refinedWindowForStitch,
-            clear ?? original,
-          ),
+          ...matchStrip(cv, previousFrame, currentFrame, search, strip),
           clearTemplate: clear,
         };
       };
@@ -830,173 +841,183 @@ const stitchKeyframes = async (
         offset: vOffset,
         horizontal: hOffset,
       } = alignment;
-      const previousIndex = orderedKeyframeIndices[i - 1]!;
-      // Translucent bars can trigger filtering even without a floating control.
-      if (frameIndex > previousIndex + 1) {
-        const bridge = candidateKeyframeIndices.filter(
-          (index) => index > previousIndex && index < frameIndex,
-        );
-        const bridgeOffset = bridge.length
-          ? bridgeDisplacement([previousIndex, ...bridge, frameIndex], overlays)
-          : null;
-        if (
-          bridgeOffset !== null &&
-          (score < 0.7 ||
-            Math.abs(bridgeOffset * decodeScale * 2 - vOffset) >
-              Math.max(3, height * 0.01))
-        ) {
-          currentFrame.delete();
-          orderedKeyframeIndices.splice(i, 0, ...bridge);
-          addLog(
-            `Restored ${bridge.length} filtered keyframe(s) to bridge confident scrolling overlap.`,
-          );
-          i--;
-          continue;
-        }
-      }
-      offsets.push({
-        v_offset: vOffset,
-        h_offset: hOffset,
+      return {
+        score,
+        vOffset,
+        hOffset,
         recoverySafe:
           clearTemplate !== null &&
           score >= 0.7 &&
           hOffset === 0 &&
           vOffset >= 0 &&
           vOffset <= height,
-      });
+      };
+    };
 
-      previousFrame.delete();
-      previousFrame = currentFrame;
-      updateDecodeProgress(0, i, orderedKeyframeIndices.length - 1);
+    let totalHeight = frameHeight;
+    const offsets: ReturnType<typeof measureSeam>[] = [];
+    const predictions: number[] = [];
+    if (plan) {
+      // Reserve an upper bound. A verified offset can never exceed this budget.
+      for (let i = 1; i < plan.length; i++) {
+        const delta = (plan[i]!.y - plan[i - 1]!.y) * decodeScale;
+        predictions.push(delta);
+        totalHeight += Math.ceil(delta + tolerance(delta));
+      }
+    } else {
+      // V1 needs a separate pass to discover offsets and restore filtered frames.
+      for (let i = 1; i < orderedKeyframeIndices.length; i++) {
+        const frameIndex = orderedKeyframeIndices[i]!;
+        const previousIndex = orderedKeyframeIndices[i - 1]!;
+        let currentFrame: Mat | null = await decodeMatAtIndex(frameIndex);
+        try {
+          const offset = measureSeam(recoveryFrame, currentFrame);
+          const { score, vOffset } = offset;
+          // Translucent bars can trigger filtering even without a floating control.
+          if (frameIndex > previousIndex + 1) {
+            const bridge = candidateKeyframeIndices.filter(
+              (index) => index > previousIndex && index < frameIndex,
+            );
+            const bridgeOffset = bridge.length
+              ? bridgeDisplacement(
+                  [previousIndex, ...bridge, frameIndex],
+                  overlays,
+                )
+              : null;
+            if (
+              bridgeOffset !== null &&
+              (score < 0.7 ||
+                Math.abs(bridgeOffset * decodeScale * 2 - vOffset) >
+                  Math.max(3, height * 0.01))
+            ) {
+              orderedKeyframeIndices.splice(i, 0, ...bridge);
+              addLog(
+                `Restored ${bridge.length} filtered keyframe(s) to bridge confident scrolling overlap.`,
+              );
+              i--;
+              continue;
+            }
+          }
+
+          offsets.push(offset);
+          totalHeight += Math.max(0, vOffset);
+          recoveryFrame.delete();
+          recoveryFrame = currentFrame;
+          currentFrame = null;
+          updateDecodeProgress(0, i, orderedKeyframeIndices.length - 1);
+        } finally {
+          currentFrame?.delete();
+        }
+      }
+      recoveryFrame.delete();
+      recoveryFrame = null;
+      recoveryFrame = await decodeMatAtIndex(firstIndex);
     }
-    previousFrame.delete();
-
-    let totalHeight = headerHeight + height + footerHeight;
-    for (const offset of offsets) {
-      totalHeight += Math.max(0, offset.v_offset);
-    }
-
     stitchedImage = new cv.Mat(
       totalHeight,
       frameWidth,
       frameType,
       new cv.Scalar(0, 0, 0, 0),
     );
-
-    const firstFrame = await decodeMatAtIndex(firstIndex);
-    recoveryFrame = firstFrame;
-    let previousBodyStart = headerHeight;
-    let currentY = 0;
-    if (headerHeight > 0) {
-      const header = firstFrame.roi(
-        new cv.Rect(0, 0, frameWidth, headerHeight),
+    const copyPixels = (
+      frame: Mat,
+      source: Rect,
+      left: number,
+      top: number,
+    ) => {
+      const pixels = frame.roi(
+        new cv.Rect(source.x, source.y, source.width, source.height),
       );
-      const headerRoi = new cv.Rect(0, 0, frameWidth, header.rows);
-      header.copyTo(stitchedImage.roi(headerRoi));
-      currentY += header.rows;
-      header.delete();
-    }
-
-    const firstWindowRoi = new cv.Rect(0, y, frameWidth, height);
-    const firstWindow = firstFrame.roi(firstWindowRoi);
-    firstWindow.copyTo(
-      stitchedImage.roi(new cv.Rect(0, currentY, frameWidth, height)),
+      const destination = stitchedImage.roi(
+        new cv.Rect(left, top, source.width, source.height),
+      );
+      try {
+        pixels.copyTo(destination);
+      } finally {
+        destination.delete();
+        pixels.delete();
+      }
+    };
+    let previousBodyStart = y;
+    let currentY = y + height;
+    copyPixels(
+      recoveryFrame,
+      { x: 0, y: 0, width: frameWidth, height: currentY },
+      0,
+      0,
     );
-    firstWindow.delete();
-    trackCopiedOverlays({ x, y, width, height }, headerHeight);
-    currentY += height;
-    updateDecodeProgress(1, 0, orderedKeyframeIndices.length);
+    trackCopiedOverlays({ x, y, width, height }, y);
+    updateDecodeProgress(totalPasses - 1, 0, orderedKeyframeIndices.length);
 
-    for (let i = 0; i < offsets.length; i++) {
-      const offset = offsets[i];
-      if (!offset) continue;
-      const { v_offset, h_offset } = offset;
-      const frameIndex = orderedKeyframeIndices[i + 1];
-      if (frameIndex === undefined) {
-        continue;
-      }
-
-      const keyframe = await decodeMatAtIndex(frameIndex);
-      const scrollingWindow = keyframe.roi(new cv.Rect(x, y, width, height));
-      const safeVOffset = Math.max(0, Math.min(v_offset, height));
-      const bodyStart = currentY - height + safeVOffset;
-      // Matching uses a full-width template, so normal vertical recordings have no horizontal shift.
-      // A displaced frame is left untouched rather than patched with uncertain coordinates.
-      if (!offset.recoverySafe) pending = [];
-      else recoverFrom(keyframe, bodyStart);
-
-      const newPart = scrollingWindow.roi(
-        new cv.Rect(0, height - safeVOffset, width, safeVOffset),
-      );
-
-      if (newPart.rows > 0) {
-        const newSlice = new cv.Mat(
-          newPart.rows,
-          width,
-          frameType,
-          new cv.Scalar(0, 0, 0, 0),
-        );
-
-        const sourceX = h_offset < 0 ? Math.min(-h_offset, newPart.cols) : 0;
-        const targetX = Math.max(0, h_offset);
-        const copyWidth = Math.min(
-          newPart.cols - sourceX,
-          Math.max(0, width - targetX),
-        );
-
-        if (copyWidth > 0) {
-          const sourceRoi = newPart.roi(
-            new cv.Rect(sourceX, 0, copyWidth, newPart.rows),
-          );
-          const newSliceRoi = new cv.Rect(targetX, 0, copyWidth, newPart.rows);
-          sourceRoi.copyTo(newSlice.roi(newSliceRoi));
-          sourceRoi.delete();
+    for (let i = 1; i < orderedKeyframeIndices.length; i++) {
+      const frameIndex = orderedKeyframeIndices[i]!;
+      let keyframe: Mat | null = await decodeMatAtIndex(frameIndex);
+      try {
+        const expected = predictions[i - 1];
+        const offset = plan
+          ? measureSeam(recoveryFrame, keyframe, expected)
+          : offsets[i - 1]!;
+        const { score, vOffset, hOffset, recoverySafe } = offset;
+        if (plan && expected !== undefined) {
+          const time = plan[frameIndex]!.time;
+          addLog(`Seam ${frameIndex} at ${time}: ${vOffset} (${score})`);
+          if (
+            score < 0.7 ||
+            vOffset <= 0 ||
+            vOffset > height ||
+            Math.abs(vOffset - expected) > tolerance(expected)
+          ) {
+            throw new Error(
+              `Unverified full-resolution seam at ${time}s: expected ${expected}, got ${vOffset}, score ${score}`,
+            );
+          }
         }
+        const rows = Math.max(0, Math.min(vOffset, height));
+        const bodyStart = currentY - height + rows;
+        if (!recoverySafe) pending = [];
+        else recoverFrom(keyframe, bodyStart);
 
-        const stitchedImageSliceRoi = new cv.Rect(
-          0,
-          currentY,
-          width,
-          newPart.rows,
-        );
-        newSlice.copyTo(stitchedImage.roi(stitchedImageSliceRoi));
-        if (offset.recoverySafe) {
-          trackCopiedOverlays(
-            { x, y: y + height - safeVOffset, width, height: safeVOffset },
-            bodyStart,
-          );
-          recoverFrom(recoveryFrame, previousBodyStart);
+        if (rows > 0) {
+          const source = { x, y: y + height - rows, width, height: rows };
+          // The output is zero-initialized, including any horizontal padding.
+          const copyWidth = width - Math.abs(hOffset);
+          if (copyWidth > 0)
+            copyPixels(
+              keyframe,
+              { ...source, x: x + Math.max(0, -hOffset), width: copyWidth },
+              Math.max(0, hOffset),
+              currentY,
+            );
+          if (recoverySafe) {
+            trackCopiedOverlays(source, bodyStart);
+            recoverFrom(recoveryFrame, previousBodyStart);
+          }
+          currentY += rows;
         }
-        currentY += newPart.rows;
-        newSlice.delete();
+        recoveryFrame.delete();
+        recoveryFrame = keyframe;
+        keyframe = null;
+        previousBodyStart = bodyStart;
+        updateDecodeProgress(totalPasses - 1, i, orderedKeyframeIndices.length);
+      } finally {
+        keyframe?.delete();
       }
-      newPart.delete();
-      scrollingWindow.delete();
-      recoveryFrame.delete();
-      recoveryFrame = keyframe;
-      previousBodyStart = bodyStart;
-      updateDecodeProgress(1, i + 1, orderedKeyframeIndices.length);
     }
-
     if (footerHeight > 0) {
-      const lastIndex =
-        orderedKeyframeIndices[orderedKeyframeIndices.length - 1];
-      if (lastIndex !== undefined) {
-        const lastFrame = await decodeMatAtIndex(lastIndex);
-        const footer = lastFrame.roi(
-          new cv.Rect(0, y + height, frameWidth, footerHeight),
-        );
-        const footerStitchedRoi = new cv.Rect(
-          0,
-          currentY,
-          frameWidth,
-          footer.rows,
-        );
-        footer.copyTo(stitchedImage.roi(footerStitchedRoi));
-        currentY += footer.rows;
-        footer.delete();
-        lastFrame.delete();
-      }
+      copyPixels(
+        recoveryFrame,
+        { x: 0, y: y + height, width: frameWidth, height: footerHeight },
+        0,
+        currentY,
+      );
+      currentY += footerHeight;
+    }
+    if (plan && currentY < totalHeight) {
+      const verified = stitchedImage.roi(
+        new cv.Rect(0, 0, frameWidth, currentY),
+      );
+      stitchedImage.delete();
+      stitchedImage = verified;
     }
 
     addLog(
@@ -1014,11 +1035,111 @@ const stitchKeyframes = async (
   }
 };
 
+async function processTrajectory(
+  cv: Cv,
+  video: HTMLVideoElement,
+  log: (s: string) => void,
+  progress: (p: number) => void,
+) {
+  const { videoWidth: w, videoHeight: h, duration } = video;
+  if (!Number.isFinite(duration) || duration <= 0 || !w || !h)
+    throw new Error("Missing video metadata");
+  video.pause();
+  video.muted = true;
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  if (!ctx) throw new Error("No analysis canvas");
+  const samples: Sample[] = [],
+    all: Sample[] = [],
+    controls: Mat[] = [];
+  let previous: Mat | undefined, accumulator: Mat | undefined;
+  const read = async (time: number, base = false, save = false) => {
+    const rgba = cv.matFromImageData(
+      await readVideoFrame(video, time, ctx, w, h),
+    );
+    try {
+      const sample = summarize(cv, rgba, time);
+      all.push(sample);
+      if (base) {
+        const gray = new cv.Mat(),
+          scaled = new cv.Mat();
+        try {
+          cv.resize(rgba, scaled, new cv.Size(0, 0), 0.5, 0.5, cv.INTER_AREA);
+          cv.cvtColor(scaled, gray, cv.COLOR_RGBA2GRAY);
+          accumulator ??= cv.Mat.zeros(gray.rows, gray.cols, cv.CV_32F);
+          if (previous) addMotion(cv, accumulator, previous, gray);
+          if (save) controls.push(gray.clone());
+        } catch (error) {
+          gray.delete();
+          throw error;
+        } finally {
+          scaled.delete();
+        }
+        previous?.delete();
+        previous = gray;
+      }
+      return sample;
+    } finally {
+      rgba.delete();
+    }
+  };
+  try {
+    const count = Math.max(
+      1,
+      Math.min(MAX_EXTRACT_FRAMES, Math.ceil(duration * FRAME_RATE)),
+    );
+    const stride = Math.max(1 / FRAME_RATE, duration / count);
+    const times = Array.from({ length: count }, (_, i) => i * stride);
+    const end = Math.max(0, duration - 0.001);
+    if (end > times.at(-1)! + 0.001) times.push(end);
+    const keep = new Set(
+      Array.from({ length: 8 }, (_, i) =>
+        Math.round((i * (times.length - 1)) / 7),
+      ),
+    );
+    for (const [i, time] of times.entries()) {
+      samples.push(await read(time, true, keep.has(i)));
+      progress(10 + (45 * (i + 1)) / times.length);
+    }
+    if (!accumulator) return null;
+    const votes = accumulator;
+    accumulator = undefined;
+    const region = motionWindow(cv, votes, log);
+    if (!region) return null;
+    region.outsideMask.delete();
+    const body = clampRectToFrame(region.refinedWindow, w, h);
+    const plan = await trajectory(cv, samples, body, read, log);
+    previous?.delete();
+    previous = undefined;
+    all.splice(0).forEach((s) => s.rows.delete());
+    log(`V2 document positions: ${JSON.stringify(plan)}`);
+    progress(75);
+    return await stitchKeyframes(
+      video,
+      plan.map((_, i) => i),
+      body,
+      controls,
+      [],
+      log,
+      (p) => progress(75 + p * 0.2),
+      plan,
+    );
+  } finally {
+    accumulator?.delete();
+    previous?.delete();
+    controls.forEach((m) => m.delete());
+    all.forEach((s) => s.rows.delete());
+  }
+}
+
 export const processVideo = async (
   videoElement: HTMLVideoElement,
   addLog: (message: string) => void,
   outputCanvas: HTMLCanvasElement,
   updateProgress: (progress: number) => void,
+  algorithm: "v1" | "v2" = "v1",
 ): Promise<"success" | "empty_output" | "processing_failed"> => {
   addLog("Processing video with OpenCV.js");
   updateProgress(5);
@@ -1033,8 +1154,20 @@ export const processVideo = async (
       `OpenCV.js runtime ready${isLikelyIOS ? " (iOS memory mode)" : ""}.`,
     );
     updateProgress(10);
+    if (algorithm === "v2") {
+      addLog("Web algorithm V2");
+      stitchedImage = await processTrajectory(
+        cv,
+        videoElement,
+        addLog,
+        updateProgress,
+      );
+      if (!stitchedImage) return "empty_output";
+      cv.imshow(outputCanvas, stitchedImage);
+      updateProgress(100);
+      return "success";
+    }
 
-    updateProgress(10);
     const frameResult = await extractFrames(videoElement, addLog, (p) =>
       updateProgress(10 + p * 0.2),
     ); // 10-30%

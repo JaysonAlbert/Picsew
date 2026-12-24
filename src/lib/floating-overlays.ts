@@ -7,13 +7,15 @@ export function findFloatingOverlays(
   window: Rect,
 ): Rect[] {
   if (frames.length < 3) return [];
+  // Mat.data crosses the WASM boundary. Keep each view only for this
+  // synchronous scan, which makes no OpenCV allocations or calls.
   const samples = Array.from(
     { length: Math.min(8, frames.length) },
     (_, i) =>
       frames[
         Math.round((i * (frames.length - 1)) / (Math.min(8, frames.length) - 1))
       ]!,
-  );
+  ).map(({ data, cols, rows }) => ({ data, cols, rows }));
   const { cols, rows } = samples[0]!;
   const required = Math.max(3, Math.ceil(samples.length * 0.875));
   const x0 = Math.max(3, Math.ceil(window.x));
