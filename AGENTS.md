@@ -22,6 +22,13 @@ All feature work, bug fixes, and meaningful product changes in this repository s
 - When the change affects core logic, add or update unit tests.
 - If a test cannot be run, call that out clearly in the final handoff.
 
+## Mandatory Video Regression Gate
+
+- Before every commit and again before merging a PR/MR or enabling auto-merge, run `npm run test:video:gate` on the exact proposed code. The Husky pre-commit hook runs the commit check automatically. Verify the PR head and base before merge. If either changes, validate the new merge result before proceeding.
+- Every retained video must pass, including demo.MP4, demo1–demo5, test-video, all private recordings, both codecs of the synthetic overlay fixtures and the orientation fixture. Register new videos with content assertions when adding them.
+- Missing fixtures, missing codecs, skipped tests, errors and failures block commit, push and merge. Never bypass the hook, narrow the list, substitute smoke tests, or loosen expected results to pass. Investigate discrepancies against the original video.
+- Keep private recordings and output images local. Public CI cannot replace the complete local run. Record the command, tested revision and results in the PR/MR.
+
 ## Definition Of Done
 
 - Documentation is updated.
@@ -35,7 +42,7 @@ All feature work, bug fixes, and meaningful product changes in this repository s
 - For follow-up feature work and bug fixes, if the relevant local validation passes, Codex should proactively finish the delivery flow without waiting for an extra prompt.
 - The default validation gate is:
   - `lint` has no errors.
-  - Relevant tests pass.
+  - Relevant tests and the mandatory video regression gate pass.
   - Any required type checks or builds pass.
 - After the validation gate is satisfied, Codex should:
   1. Commit the changes.

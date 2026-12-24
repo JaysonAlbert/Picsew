@@ -80,6 +80,30 @@ const seekTo = (video: HTMLVideoElement, time: number): Promise<void> => {
   });
 };
 
+// WebKit can fire seeked before the first frame can be painted. Clear the
+// old canvas so an unsuccessful draw cannot masquerade as a stationary frame.
+async function readVideoFrame(
+  video: HTMLVideoElement,
+  time: number,
+  context: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+) {
+  await seekTo(video, time);
+  for (let attempt = 0; attempt < 4; attempt++) {
+    if (attempt) {
+      await new Promise((resolve) => setTimeout(resolve, 25 * attempt));
+      if (attempt === 2) await seekTo(video, time);
+    }
+    context.clearRect(0, 0, width, height);
+    context.drawImage(video, 0, 0, width, height);
+    const pixels = context.getImageData(0, 0, width, height);
+    for (let i = 3; i < pixels.data.length; i += 4)
+      if (pixels.data[i]) return pixels;
+  }
+  throw new Error(`Could not decode video pixels at ${time}s.`);
+}
+
 const extractFrames = async (
   videoElement: HTMLVideoElement,
   addLog: (message: string) => void,
@@ -149,13 +173,13 @@ const extractFrames = async (
     for (let i = 0; i < targetFrameCount; i++) {
       const currentTime = i * frameInterval;
 
-      // Seek to the target time and wait for the frame to be ready
-      await seekTo(videoElement, currentTime);
-
-      // Now that the 'seeked' event has fired, the frame is ready.
-      // Draw it to the canvas.
-      context.drawImage(videoElement, 0, 0, canvas.width, canvas.height);
-      const imageData = context.getImageData(0, 0, canvas.width, canvas.height);
+      const imageData = await readVideoFrame(
+        videoElement,
+        currentTime,
+        context,
+        canvas.width,
+        canvas.height,
+      );
 
       // Do not retain full-res ImageData for every frame — only low-res Mats are kept
       // until keyframes are chosen; full-res keyframes are extracted in a second pass.
@@ -260,26 +284,49 @@ const findRefinedScrollingWindow = async (
   );
   hierarchy.delete();
 
-  if (contours.size() === 0) {
-    addLog("No consistent motion detected.");
-    motionMask.delete();
-    contours.delete();
-    return null;
-  }
-
-  let largestContour;
-  let maxArea = 0;
+  let boundingRect: Rect | undefined;
+  let maxArea = -1;
   for (let i = 0; i < contours.size(); i++) {
     const contour = contours.get(i);
     const area = cv.contourArea(contour);
     if (area > maxArea) {
       maxArea = area;
-      largestContour = contour;
+      boundingRect = cv.boundingRect(contour);
     }
+    contour.delete();
   }
-
-  const boundingRect = cv.boundingRect(largestContour!);
+  if (!boundingRect) {
+    addLog("No consistent motion detected.");
+    contours.delete();
+    motionMask.delete();
+    return null;
+  }
   const frameWidth = lowResGrayFrames[0].cols;
+
+  // Paragraph gaps can split a scrolling page into separate contours.
+  // Extend a short contour only across nearby rows with widespread motion.
+  if (boundingRect.height < motionMask.rows / 2) {
+    const mask = motionMask.data;
+    const maxGap = Math.ceil(motionMask.rows * 0.015);
+    const extend = (start: number, direction: number) => {
+      let edge = start;
+      for (
+        let row = start + direction;
+        row >= 0 && row < motionMask.rows && Math.abs(row - edge) <= maxGap;
+        row += direction
+      ) {
+        let moving = 0;
+        for (let col = 0; col < frameWidth; col++)
+          if (mask[row * frameWidth + col]) moving++;
+        if (moving > frameWidth * 0.15) edge = row;
+      }
+      return edge;
+    };
+    const top = extend(boundingRect.y, -1);
+    const bottom = extend(boundingRect.y + boundingRect.height - 1, 1);
+    boundingRect.y = top;
+    boundingRect.height = bottom - top + 1;
+  }
 
   // 由于是低分辨率，需要将坐标和尺寸缩放到全分辨率
   const scaleFactor = 2; // 因为下采样比例是0.5
@@ -319,6 +366,39 @@ const findRefinedScrollingWindow = async (
   return { refinedWindow, originalFullWidthWindow, outsideMask };
 };
 
+// Match a strip against the same columns in the next frame. All coordinates
+// are in the supplied frames' resolution, including the returned displacement.
+function matchStrip(
+  cv: Awaited<ReturnType<typeof getOpenCV>>,
+  previous: any,
+  current: any,
+  window: Rect,
+  strip: Rect,
+) {
+  const template = previous.roi(
+    new cv.Rect(strip.x, strip.y, strip.width, strip.height),
+  );
+  const search = current.roi(
+    new cv.Rect(strip.x, window.y, strip.width, window.height),
+  );
+  const result = new cv.Mat();
+  try {
+    cv.matchTemplate(search, template, result, cv.TM_CCOEFF_NORMED);
+    const match = (cv.minMaxLoc as any)(result);
+    // A constant template can score 1 at every position.
+    const flat = match.minVal === match.maxVal;
+    return {
+      score: flat ? 0 : match.maxVal,
+      offset: flat ? 0 : strip.y - window.y - match.maxLoc.y,
+      horizontal: match.maxLoc.x,
+    };
+  } finally {
+    template.delete();
+    search.delete();
+    result.delete();
+  }
+}
+
 const selectKeyframes = async (
   lowResGrayFrames: any[],
   refinedWindow: any,
@@ -340,78 +420,57 @@ const selectKeyframes = async (
   const width = refinedWindow.width * scaleFactor;
   const height = refinedWindow.height * scaleFactor;
 
-  const candidateKeyframeIndices: number[] = [0];
-  let lastKeyframeIndex = 0;
-
-  while (lastKeyframeIndex < lowResGrayFrames.length - 1) {
-    let accumulatedOffset = 0;
-    let lastFrameInChunk = lowResGrayFrames[lastKeyframeIndex];
-
-    // 检查当前帧是否有效
-    if (!lastFrameInChunk) {
-      addLog("Warning: Invalid frame detected, stopping keyframe selection");
-      break;
-    }
-
-    let foundNextKeyframe = false;
-    for (let i = lastKeyframeIndex + 1; i < lowResGrayFrames.length; i++) {
-      const currentFrame = lowResGrayFrames[i];
-
-      // 检查当前帧是否有效
-      if (!currentFrame) {
-        addLog(`Warning: Invalid frame at index ${i}, skipping`);
-        continue;
-      }
-
-      const templateHeight = Math.floor(height / 4);
-      const templateYStart =
-        y + Math.floor(height / 2) - Math.floor(templateHeight / 2);
-      const template = lastFrameInChunk.roi(
-        new cv.Rect(x, templateYStart, width, templateHeight),
+  const candidateKeyframeIndices = [0];
+  const positions = [0];
+  const end = lowResGrayFrames.length - 1;
+  // The full-resolution bottom-third template needs at least a third of
+  // the window to overlap. Leave a small margin for half-resolution rounding.
+  const maxStep = height * 0.65;
+  for (let i = 1; i <= end; i++) {
+    const measure = (stripHeight: number, top: number) =>
+      matchStrip(
+        cv,
+        lowResGrayFrames[i - 1],
+        lowResGrayFrames[i],
+        { x, y, width, height },
+        { x, y: y + top, width, height: stripHeight },
       );
-
-      const scrollingWindowContent = currentFrame.roi(
-        new cv.Rect(x, y, width, height),
-      );
-      const res = new cv.Mat();
-      cv.matchTemplate(
-        scrollingWindowContent,
-        template,
-        res,
-        cv.TM_CCOEFF_NORMED,
-      );
-      const mm = (cv.minMaxLoc as any)(res);
-      const maxVal = mm.maxVal;
-      const maxLoc = mm.maxLoc;
-
-      template.delete();
-      scrollingWindowContent.delete();
-      res.delete();
-
-      if (maxVal > 0.7) {
-        const offsetSinceLastFrame = templateYStart - y - maxLoc.y;
-        if (offsetSinceLastFrame > 0) {
-          accumulatedOffset += offsetSinceLastFrame;
-        }
-      }
-
-      lastFrameInChunk = currentFrame;
-
-      if (accumulatedOffset > height * 0.5) {
-        candidateKeyframeIndices.push(i);
-        lastKeyframeIndex = i;
-        foundNextKeyframe = true;
-        break;
-      }
+    const middle = Math.max(1, Math.floor(height / 4));
+    let match = measure(
+      middle,
+      Math.floor(height / 2) - Math.floor(middle / 2),
+    );
+    // A fast flick can move the center strip entirely out of view.
+    if (match.score <= 0.7) {
+      const bottom = Math.max(1, Math.floor(height / 5));
+      const retry = measure(bottom, height - bottom);
+      if (retry.score >= 0.85) match = retry;
     }
-
-    if (!foundNextKeyframe) {
-      break;
-    }
+    const previous = positions[i - 1]!;
+    const last = candidateKeyframeIndices.at(-1)!;
+    const distance = previous - positions[last]!;
+    const step = match.score > 0.7 ? match.offset : 0;
+    positions.push(previous + step);
+    // Preserve a clean endpoint before an unrelated screen appears.
+    if (distance > 0 && (distance + step > maxStep || match.score <= 0.7))
+      candidateKeyframeIndices.push(i - 1);
+    if (
+      positions[i]! - positions[candidateKeyframeIndices.at(-1)!]! >
+      height / 2
+    )
+      candidateKeyframeIndices.push(i);
   }
 
-  if (lastKeyframeIndex !== lowResGrayFrames.length - 1) {
-    candidateKeyframeIndices.push(lowResGrayFrames.length - 1);
+  // A short rubber-band bounce at the bottom can put the last sample
+  // behind the last selected frame. Prefer the settled footer.
+  if (candidateKeyframeIndices.at(-1) !== end) {
+    if (
+      candidateKeyframeIndices.length > 1 &&
+      positions[end]! <= positions[candidateKeyframeIndices.at(-1)!]! &&
+      positions[end]! - positions[candidateKeyframeIndices.at(-2)!]! <= maxStep
+    )
+      candidateKeyframeIndices.pop();
+    candidateKeyframeIndices.push(end);
   }
 
   addLog(`Selected ${candidateKeyframeIndices.length} candidate keyframes.`);
@@ -561,6 +620,53 @@ const stitchKeyframes = async (
     canvas.height,
   );
   const { x, y, width, height } = refinedWindowForStitch;
+  // Glass UI can change outside the body while the document scrolls normally.
+  // Restore filtered candidates only to bridge a failed/inconsistent match, when
+  // every link has independent, confident document overlap.
+  const bridgeDisplacement = (indices: number[], occlusions: Rect[]) => {
+    const lowWindow = clampRectToFrame(
+      scaleRect(refinedWindow, 0.5),
+      lowResGray[0].cols,
+      lowResGray[0].rows,
+    );
+    const templateHeight = Math.floor(lowWindow.height / 3);
+    if (!templateHeight) return null;
+    const templateRect = cleanTemplateColumn(
+      {
+        ...lowWindow,
+        y: lowWindow.y + lowWindow.height - templateHeight,
+        height: templateHeight,
+      },
+      occlusions.map((rect) => scaleRect(rect, 1 / (decodeScale * 2))),
+    );
+    if (!templateRect) return null;
+    let totalOffset = 0;
+    for (let i = 1; i < indices.length; i++) {
+      const { score, offset } = matchStrip(
+        cv,
+        lowResGray[indices[i - 1]!],
+        lowResGray[indices[i]!],
+        lowWindow,
+        templateRect,
+      );
+      if (score < 0.85 || offset <= 0) return null;
+      totalOffset += offset;
+    }
+    return totalOffset;
+  };
+
+  // A filtered suffix has no retained endpoint to trigger the gap check.
+  // Require the entire chain to match across the full body before including
+  // those frames in overlay detection or choosing the output footer.
+  const lastRetained = orderedKeyframeIndices.at(-1)!;
+  const tail = candidateKeyframeIndices.filter((index) => index > lastRetained);
+  if (tail.length && bridgeDisplacement([lastRetained, ...tail], []) !== null) {
+    orderedKeyframeIndices.push(...tail);
+    addLog(
+      `Restored ${tail.length} trailing keyframe(s) with continuous scrolling overlap.`,
+    );
+  }
+
   const overlays = findFloatingOverlays(
     lowResGray.slice(
       orderedKeyframeIndices[0],
@@ -578,59 +684,6 @@ const stitchKeyframes = async (
     `Detected ${overlays.length} stationary floating control region(s): ${JSON.stringify(overlays)}`,
   );
 
-  // Glass UI can change outside the body while the document scrolls normally.
-  // Restore filtered candidates only to bridge a failed/inconsistent match, when
-  // every link has independent, confident document overlap.
-  const bridgeDisplacement = (indices: number[]) => {
-    const lowWindow = clampRectToFrame(
-      scaleRect(refinedWindow, 0.5),
-      lowResGray[0].cols,
-      lowResGray[0].rows,
-    );
-    const templateHeight = Math.floor(lowWindow.height / 3);
-    const templateRect = cleanTemplateColumn(
-      {
-        ...lowWindow,
-        y: lowWindow.y + lowWindow.height - templateHeight,
-        height: templateHeight,
-      },
-      overlays.map((rect) => scaleRect(rect, 1 / (decodeScale * 2))),
-    );
-    if (!templateRect) return null;
-    let totalOffset = 0;
-    for (let i = 1; i < indices.length; i++) {
-      const template = lowResGray[indices[i - 1]!].roi(
-        new cv.Rect(
-          templateRect.x,
-          templateRect.y,
-          templateRect.width,
-          templateHeight,
-        ),
-      );
-      const search = lowResGray[indices[i]!].roi(
-        new cv.Rect(
-          templateRect.x,
-          lowWindow.y,
-          templateRect.width,
-          lowWindow.height,
-        ),
-      );
-      const result = new cv.Mat();
-      try {
-        cv.matchTemplate(search, template, result, cv.TM_CCOEFF_NORMED);
-        const match = (cv.minMaxLoc as any)(result);
-        const offset = lowWindow.height - templateHeight - match.maxLoc.y;
-        if (match.maxVal < 0.85 || offset <= 0) return null;
-        totalOffset += offset;
-      } finally {
-        template.delete();
-        search.delete();
-        result.delete();
-      }
-    }
-    return totalOffset;
-  };
-
   videoElement.muted = true;
   videoElement.pause();
 
@@ -647,10 +700,14 @@ const stitchKeyframes = async (
   };
 
   const decodeMatAtIndex = async (frameIndex: number) => {
-    await seekTo(videoElement, frameIndex * frameInterval);
-    context.drawImage(videoElement, 0, 0, canvas.width, canvas.height);
     return cv.matFromImageData(
-      context.getImageData(0, 0, canvas.width, canvas.height),
+      await readVideoFrame(
+        videoElement,
+        frameIndex * frameInterval,
+        context,
+        canvas.width,
+        canvas.height,
+      ),
     );
   };
 
@@ -743,51 +800,48 @@ const stitchKeyframes = async (
 
       const currentFrame = await decodeMatAtIndex(frameIndex);
 
-      const window1 = previousFrame.roi(new cv.Rect(x, y, width, height));
-      const templateHeight = Math.floor(height / 3);
-      const originalTemplate = {
-        x,
-        y: y + height - templateHeight,
-        width,
-        height: templateHeight,
+      const align = (templateHeight: number) => {
+        const original = {
+          x,
+          y: y + height - templateHeight,
+          width,
+          height: templateHeight,
+        };
+        const clear = cleanTemplateColumn(original, overlays);
+        return {
+          ...matchStrip(
+            cv,
+            previousFrame,
+            currentFrame,
+            refinedWindowForStitch,
+            clear ?? original,
+          ),
+          clearTemplate: clear,
+        };
       };
-      const clearTemplate = cleanTemplateColumn(originalTemplate, overlays);
-      const matchColumn = clearTemplate ?? originalTemplate;
-      const window2 = currentFrame.roi(
-        new cv.Rect(matchColumn.x, y, matchColumn.width, height),
-      );
-      const template = window1.roi(
-        new cv.Rect(
-          matchColumn.x - x,
-          height - templateHeight,
-          matchColumn.width,
-          templateHeight,
-        ),
-      );
-
-      const res = new cv.Mat();
-      cv.matchTemplate(window2, template, res, cv.TM_CCOEFF_NORMED);
-      const mm = (cv.minMaxLoc as any)(res);
-      const maxLoc = mm.maxLoc;
-
-      const vOffset = height - templateHeight - maxLoc.y;
-      const hOffset = maxLoc.x;
-      window1.delete();
-      window2.delete();
-      template.delete();
-      res.delete();
-
-      if (overlays.length) {
-        const previousIndex = orderedKeyframeIndices[i - 1]!;
+      let alignment = align(Math.max(1, Math.floor(height / 3)));
+      if (alignment.score < 0.7) {
+        const retry = align(Math.max(1, Math.floor(height / 5)));
+        if (retry.score >= 0.85) alignment = retry;
+      }
+      const {
+        score,
+        clearTemplate,
+        offset: vOffset,
+        horizontal: hOffset,
+      } = alignment;
+      const previousIndex = orderedKeyframeIndices[i - 1]!;
+      // Translucent bars can trigger filtering even without a floating control.
+      if (frameIndex > previousIndex + 1) {
         const bridge = candidateKeyframeIndices.filter(
           (index) => index > previousIndex && index < frameIndex,
         );
         const bridgeOffset = bridge.length
-          ? bridgeDisplacement([previousIndex, ...bridge, frameIndex])
+          ? bridgeDisplacement([previousIndex, ...bridge, frameIndex], overlays)
           : null;
         if (
           bridgeOffset !== null &&
-          (mm.maxVal < 0.7 ||
+          (score < 0.7 ||
             Math.abs(bridgeOffset * decodeScale * 2 - vOffset) >
               Math.max(3, height * 0.01))
         ) {
@@ -805,7 +859,7 @@ const stitchKeyframes = async (
         h_offset: hOffset,
         recoverySafe:
           clearTemplate !== null &&
-          mm.maxVal >= 0.7 &&
+          score >= 0.7 &&
           hOffset === 0 &&
           vOffset >= 0 &&
           vOffset <= height,
