@@ -1,4 +1,5 @@
 import type { VideoSelectionSource } from "../lib/analytics-events";
+import type { ProcessingFailureReason } from "../lib/picsew-utils";
 import { useEffect, useRef, useState, type Ref } from "react";
 import {
   Check,
@@ -27,6 +28,7 @@ interface VideoUploadProps {
   engineStatus: "loading" | "ready" | "failed";
   recordingStatus: "checking" | "ready" | "unreadable";
   generationFailed?: boolean;
+  generationFailureReason?: ProcessingFailureReason | null;
   videoPickerRef?: Ref<HTMLButtonElement>;
   onReload?: () => void;
   supportsNativeImport?: boolean;
@@ -44,6 +46,7 @@ export function VideoUpload({
   engineStatus,
   recordingStatus,
   generationFailed = false,
+  generationFailureReason = null,
   videoPickerRef,
   onReload,
   supportsNativeImport = false,
@@ -100,7 +103,9 @@ export function VideoUpload({
     : recordingUnreadable
       ? "upload.errors.recording"
       : generationFailed
-        ? "upload.errors.generation"
+        ? generationFailureReason && generationFailureReason !== "unknown"
+          ? `upload.errors.reasons.${generationFailureReason}`
+          : "upload.errors.generation"
         : null;
   const actionLabel =
     selectedVideo && !recordingUnreadable && !canCreate

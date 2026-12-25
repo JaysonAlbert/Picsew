@@ -45,4 +45,18 @@ describe("Web deploy workflow atomic release contract", () => {
     expect(workflow).toContain('<div id="root"></div>');
     expect(workflow).toContain('method: "HEAD"');
   });
+
+  it("gates deployment behind browser-free video checks and multi-browser E2E", () => {
+    expect(workflow).toContain("verify-core:");
+    expect(workflow).toContain("npm run test:video:gate");
+    expect(workflow).toContain("ffmpeg");
+    expect(workflow).toContain("verify-browsers:");
+    expect(workflow).toContain("project: chromium");
+    expect(workflow).toContain("project: firefox");
+    expect(workflow).toContain("project: mobile-webkit");
+    expect(workflow).toContain(
+      'npx playwright test --project=${{ matrix.project }} --grep-invert "\\[video\\]"',
+    );
+    expect(workflow).toContain("needs: [verify-core, verify-browsers]");
+  });
 });

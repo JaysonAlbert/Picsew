@@ -90,15 +90,40 @@ const toBrowserFile = async (pickedFile: PickedFile) => {
   });
 };
 
+export const resolveDataUrl = async (imageUrl: string): Promise<string> => {
+  if (imageUrl.startsWith("data:")) {
+    return imageUrl;
+  }
+  const response = await fetch(imageUrl);
+  if (!response.ok) {
+    throw new Error(`Failed to read generated image (${response.status}).`);
+  }
+  const blob = await response.blob();
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        resolve(reader.result);
+      } else {
+        reject(new Error("Could not encode image as data URL."));
+      }
+    };
+    reader.onerror = () =>
+      reject(reader.error ?? new Error("Failed to read generated image blob."));
+    reader.readAsDataURL(blob);
+  });
+};
+
 const writeImageToTemporaryFile = async (
-  imageDataUrl: string,
+  imageUrl: string,
   fileName = DEFAULT_IMAGE_FILE_NAME,
 ) => {
+  const dataUrl = await resolveDataUrl(imageUrl);
   const path = `picsew/${Date.now()}-${fileName}`;
   await Filesystem.writeFile({
     path,
     directory: Directory.Temporary,
-    data: stripDataUrlPrefix(imageDataUrl),
+    data: stripDataUrlPrefix(dataUrl),
     recursive: true,
   });
 
@@ -126,15 +151,16 @@ export const pickNativeVideo = async (source: NativeVideoSource) => {
 };
 
 export const saveImageToPhotos = async (
-  imageDataUrl: string,
+  imageUrl: string,
   fileName = DEFAULT_IMAGE_FILE_NAME,
 ) => {
   if (!canUseNativePhotoSave()) {
     throw new Error("Native photo saving is only available on iOS.");
   }
 
+  const dataUrl = await resolveDataUrl(imageUrl);
   return PicsewMedia.saveImageToPhotos({
-    dataUrl: imageDataUrl,
+    dataUrl,
     fileName,
   });
 };

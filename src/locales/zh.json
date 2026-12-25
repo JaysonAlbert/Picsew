@@ -165,7 +165,15 @@
     "errors": {
       "recording": "请选择另一段浏览器可以播放的录屏。",
       "engine": "截图引擎加载失败。请重新加载页面，再选择录屏。",
-      "generation": "无法生成长截图。请重试，或换一段录屏。"
+      "generation": "无法生成长截图。请重试，或换一段录屏。",
+      "reasons": {
+        "no_scrolling_area": "未检测到明显的滚动区域，请确保录屏包含连续的页面滚动。",
+        "unverified_overlap": "滚动过快或存在大段跳转，无法确认画面连续性。请放慢速度重录。",
+        "ambiguous_periodic_content": "重复列表内容无法可靠消歧。请包含更多不同内容或分段录制。",
+        "conflicting_trajectory": "跨帧滚动位移不一致。请保持单向匀速滚动并重录。",
+        "seam_verification_failed": "原分辨率接缝校验未通过。请放慢滚动速度后重试。",
+        "output_too_large": "生成的长截图超出浏览器画布上限，请将录屏分段处理。"
+      }
     },
     "loadingResources": "准备中…",
     "instructions": {
