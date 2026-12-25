@@ -1,6 +1,8 @@
 import {
+  SUMMARY_COLS,
   summarize,
   trajectory,
+  type ColumnSpan,
   type Position,
   type Sample,
 } from "./scroll-trajectory";
@@ -13,10 +15,14 @@ import {
   type Rect,
 } from "./floating-overlays";
 import {
+  ProcessingError,
+  checkCanvasLimits,
   getErrorMessage,
   getFullResDecodeScale,
   scaleRect,
+  type ProcessingFailureReason,
 } from "./picsew-utils";
+import type { FrameSource, StitchedFrame } from "./frame-source";
 
 const FRAME_RATE = 6; // frames per second
 /** Avoid thousands of video seeks on long recordings (file size does not imply short duration). */
@@ -110,8 +116,74 @@ async function readVideoFrame(
   throw new Error(`Could not decode video pixels at ${time}s.`);
 }
 
-const extractFrames = async (
+export async function createBrowserVideoFrameSource(
   videoElement: HTMLVideoElement,
+  addLog: (message: string) => void,
+): Promise<FrameSource> {
+  // Ensure video metadata is loaded before we do anything
+  if (videoElement.readyState < HTMLMediaElement.HAVE_METADATA) {
+    addLog("Waiting for video metadata...");
+    await new Promise<void>((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        reject(new Error("Video metadata load timeout"));
+      }, 30000); // 30 second timeout
+
+      videoElement.addEventListener(
+        "loadedmetadata",
+        () => {
+          clearTimeout(timeout);
+          resolve();
+        },
+        { once: true },
+      );
+      videoElement.addEventListener(
+        "error",
+        () => {
+          clearTimeout(timeout);
+          reject(new Error("Failed to load video metadata"));
+        },
+        { once: true },
+      );
+      // Trigger load if needed
+      videoElement.load();
+    });
+    addLog("Metadata loaded.");
+  } else {
+    addLog(
+      `Video already has metadata: ${videoElement.videoWidth}x${videoElement.videoHeight}`,
+    );
+  }
+
+  // Create the off-screen canvas once and resize per requested dimensions.
+  const canvas = document.createElement("canvas");
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  if (!context) {
+    throw new Error("Could not get 2D context");
+  }
+
+  canvas.width = videoElement.videoWidth;
+  canvas.height = videoElement.videoHeight;
+
+  // We must mute and pause the video, as we are controlling it manually
+  videoElement.muted = true;
+  videoElement.pause();
+
+  return {
+    width: videoElement.videoWidth,
+    height: videoElement.videoHeight,
+    duration: videoElement.duration,
+    async readFrameRgba(timeSeconds: number, width: number, height: number) {
+      if (canvas.width !== width) canvas.width = width;
+      if (canvas.height !== height) canvas.height = height;
+      videoElement.muted = true;
+      videoElement.pause();
+      return readVideoFrame(videoElement, timeSeconds, context, width, height);
+    },
+  };
+}
+
+const extractFrames = async (
+  source: FrameSource,
   addLog: (message: string) => void,
   updateProgress: (progress: number) => void,
 ): Promise<{ lowResGray: any[] }> => {
@@ -120,58 +192,9 @@ const extractFrames = async (
   const lowResGrayFrames: any[] = [];
 
   try {
-    // Ensure video metadata is loaded before we do anything
-    if (videoElement.readyState < HTMLMediaElement.HAVE_METADATA) {
-      addLog("Waiting for video metadata...");
-      await new Promise<void>((resolve, reject) => {
-        const timeout = setTimeout(() => {
-          reject(new Error("Video metadata load timeout"));
-        }, 30000); // 30 second timeout
-
-        videoElement.addEventListener(
-          "loadedmetadata",
-          () => {
-            clearTimeout(timeout);
-            resolve();
-          },
-          { once: true },
-        );
-        videoElement.addEventListener(
-          "error",
-          () => {
-            clearTimeout(timeout);
-            reject(new Error("Failed to load video metadata"));
-          },
-          { once: true },
-        );
-        // Trigger load if needed
-        videoElement.load();
-      });
-      addLog("Metadata loaded.");
-    } else {
-      addLog(
-        `Video already has metadata: ${videoElement.videoWidth}x${videoElement.videoHeight}`,
-      );
-    }
-
-    // Create the off-screen canvas
-    const canvas = document.createElement("canvas");
-    const context = canvas.getContext("2d", { willReadFrequently: true });
-    if (!context) {
-      throw new Error("Could not get 2D context");
-    }
-
-    // Set canvas dimensions *after* metadata is loaded
-    canvas.width = videoElement.videoWidth;
-    canvas.height = videoElement.videoHeight;
-
-    // We must mute and pause the video, as we are controlling it manually
-    videoElement.muted = true;
-    videoElement.pause();
-
     const frameInterval = 1 / FRAME_RATE; // Time in seconds
     const targetFrameCount = Math.min(
-      Math.floor(videoElement.duration * FRAME_RATE),
+      Math.floor(source.duration * FRAME_RATE),
       MAX_EXTRACT_FRAMES,
     );
     addLog(`Targeting ${targetFrameCount} frames...`);
@@ -179,12 +202,10 @@ const extractFrames = async (
     for (let i = 0; i < targetFrameCount; i++) {
       const currentTime = i * frameInterval;
 
-      const imageData = await readVideoFrame(
-        videoElement,
+      const imageData = await source.readFrameRgba(
         currentTime,
-        context,
-        canvas.width,
-        canvas.height,
+        source.width,
+        source.height,
       );
 
       // Do not retain full-res ImageData for every frame — only low-res Mats are kept
@@ -365,6 +386,82 @@ function motionWindow(
     height: (boundingRect.height - insetPixels * 2) * scaleFactor,
   };
 
+  // Compute active horizontal motion bins to exclude static desktop sidebars
+  // from V2 trajectory voting and seam matching while keeping full-width output.
+  const maskData = motionMask.data;
+  const rowStart = boundingRect.y + insetPixels;
+  const rowEnd = boundingRect.y + boundingRect.height - insetPixels;
+  const bins = new Float32Array(SUMMARY_COLS);
+  let maxFrac = 0;
+  for (let b = 0; b < SUMMARY_COLS; b++) {
+    const xStart = Math.floor((b * frameWidth) / SUMMARY_COLS);
+    const xEnd = Math.max(
+      xStart + 1,
+      Math.floor(((b + 1) * frameWidth) / SUMMARY_COLS),
+    );
+    let moving = 0;
+    let total = 0;
+    for (let row = rowStart; row < rowEnd; row++) {
+      const rowOffset = row * frameWidth;
+      for (let col = xStart; col < xEnd; col++) {
+        if (maskData[rowOffset + col]) moving++;
+        total++;
+      }
+    }
+    const frac = total > 0 ? moving / total : 0;
+    bins[b] = frac;
+    if (frac > maxFrac) maxFrac = frac;
+  }
+  const activeThreshold = Math.max(0.15, maxFrac * 0.35);
+  let bestStart = 0;
+  let bestEnd = -1;
+  let curStart = -1;
+  let curEnd = -1;
+  let gap = 0;
+  for (let b = 0; b < SUMMARY_COLS; b++) {
+    if (bins[b]! >= activeThreshold) {
+      if (curStart === -1) curStart = b;
+      curEnd = b;
+      gap = 0;
+      if (curEnd - curStart > bestEnd - bestStart) {
+        bestStart = curStart;
+        bestEnd = curEnd;
+      }
+    } else if (curStart !== -1) {
+      gap++;
+      if (gap > 2) {
+        curStart = -1;
+        curEnd = -1;
+        gap = 0;
+      }
+    }
+  }
+  const runWidth = bestEnd >= bestStart ? bestEnd - bestStart + 1 : 0;
+  let activeCols: ColumnSpan = {
+    start: Math.round(SUMMARY_COLS * 0.08),
+    width: SUMMARY_COLS - Math.round(SUMMARY_COLS * 0.08) * 2,
+  };
+  let activeHorizontalRange: { x: number; width: number } | null = null;
+  if (runWidth >= 12) {
+    const colInset = Math.max(2, Math.round(runWidth * 0.08));
+    activeCols = {
+      start: bestStart + colInset,
+      width: Math.max(4, runWidth - colInset * 2),
+    };
+    if (runWidth < SUMMARY_COLS * 0.85) {
+      const fullLeft = Math.floor(
+        (bestStart * frameWidth * scaleFactor) / SUMMARY_COLS,
+      );
+      const fullRight = Math.ceil(
+        ((bestEnd + 1) * frameWidth * scaleFactor) / SUMMARY_COLS,
+      );
+      activeHorizontalRange = {
+        x: fullLeft,
+        width: Math.max(1, fullRight - fullLeft),
+      };
+    }
+  }
+
   addLog(
     `Detected refined window: { x: ${refinedWindow.x}, y: ${refinedWindow.y}, width: ${refinedWindow.width}, height: ${refinedWindow.height} }`,
   );
@@ -372,7 +469,13 @@ function motionWindow(
   contours.delete();
   motionMask.delete();
 
-  return { refinedWindow, originalFullWidthWindow, outsideMask };
+  return {
+    refinedWindow,
+    originalFullWidthWindow,
+    outsideMask,
+    activeCols,
+    activeHorizontalRange,
+  };
 }
 
 // Match a strip against the same columns in the next frame. All coordinates
@@ -586,14 +689,16 @@ const filterKeyframes = async (
 };
 
 const stitchKeyframes = async (
-  videoElement: HTMLVideoElement,
+  source: FrameSource,
   keyframeIndices: number[],
   refinedWindow: any,
   lowResGray: any[],
   candidateKeyframeIndices: number[],
   addLog: (message: string) => void,
   updateProgress: (progress: number) => void,
+  useIosMemoryMode: boolean,
   plan?: Position[],
+  activeHorizontalRange?: { x: number; width: number } | null,
 ): Promise<any> => {
   addLog("Extracting full-resolution keyframes only...");
   const cv = await getOpenCV();
@@ -606,28 +711,22 @@ const stitchKeyframes = async (
     return null;
   }
 
-  const vw = videoElement.videoWidth;
-  const vh = videoElement.videoHeight;
-  const decodeScale = getFullResDecodeScale(vw, vh, isLikelyIOS);
-
-  const canvas = document.createElement("canvas");
-  const context = canvas.getContext("2d", { willReadFrequently: true });
-  if (!context) {
-    throw new Error("Could not get 2D context for keyframe extraction");
-  }
-  canvas.width = Math.max(1, Math.floor(vw * decodeScale));
-  canvas.height = Math.max(1, Math.floor(vh * decodeScale));
+  const vw = source.width;
+  const vh = source.height;
+  const decodeScale = getFullResDecodeScale(vw, vh, useIosMemoryMode);
+  const frameTargetWidth = Math.max(1, Math.floor(vw * decodeScale));
+  const frameTargetHeight = Math.max(1, Math.floor(vh * decodeScale));
 
   if (decodeScale < 1) {
     addLog(
-      `Decoding keyframes at ${canvas.width}x${canvas.height} (scale ${decodeScale.toFixed(3)}) to reduce memory.`,
+      `Decoding keyframes at ${frameTargetWidth}x${frameTargetHeight} (scale ${decodeScale.toFixed(3)}) to reduce memory.`,
     );
   }
 
   const refinedWindowForStitch = clampRectToFrame(
     decodeScale === 1 ? refinedWindow : scaleRect(refinedWindow, decodeScale),
-    canvas.width,
-    canvas.height,
+    frameTargetWidth,
+    frameTargetHeight,
   );
   const { x, y, width, height } = refinedWindowForStitch;
   // Glass UI can change outside the body while the document scrolls normally.
@@ -688,16 +787,13 @@ const stitchKeyframes = async (
   ).map((rect) =>
     clampRectToFrame(
       scaleRect(rect, decodeScale * 2),
-      canvas.width,
-      canvas.height,
+      frameTargetWidth,
+      frameTargetHeight,
     ),
   );
   addLog(
     `Detected ${overlays.length} stationary floating control region(s): ${JSON.stringify(overlays)}`,
   );
-
-  videoElement.muted = true;
-  videoElement.pause();
 
   const frameInterval = 1 / FRAME_RATE;
   const totalPasses = plan ? 1 : 2;
@@ -713,12 +809,10 @@ const stitchKeyframes = async (
 
   const decodeMatAtIndex = async (frameIndex: number) => {
     return cv.matFromImageData(
-      await readVideoFrame(
-        videoElement,
+      await source.readFrameRgba(
         plan?.[frameIndex]?.time ?? frameIndex * frameInterval,
-        context,
-        canvas.width,
-        canvas.height,
+        frameTargetWidth,
+        frameTargetHeight,
       ),
     );
   };
@@ -798,6 +892,26 @@ const stitchKeyframes = async (
     const frameType = recoveryFrame.type();
     const footerHeight = frameHeight - (y + height);
     const tolerance = (delta: number) => Math.max(3, delta * 0.01);
+    const seamBaseX =
+      plan && activeHorizontalRange
+        ? Math.max(
+            x,
+            Math.min(
+              x + width - 1,
+              Math.round(activeHorizontalRange.x * decodeScale),
+            ),
+          )
+        : x;
+    const seamBaseWidth =
+      plan && activeHorizontalRange
+        ? Math.max(
+            1,
+            Math.min(
+              x + width - seamBaseX,
+              Math.round(activeHorizontalRange.width * decodeScale),
+            ),
+          )
+        : width;
     const measureSeam = (
       previousFrame: Mat,
       currentFrame: Mat,
@@ -805,9 +919,9 @@ const stitchKeyframes = async (
     ) => {
       const align = (templateHeight: number) => {
         const original = {
-          x,
+          x: seamBaseX,
           y: y + height - templateHeight,
-          width,
+          width: seamBaseWidth,
           height: templateHeight,
         };
         const clear = cleanTemplateColumn(original, overlays);
@@ -830,7 +944,16 @@ const stitchKeyframes = async (
           clearTemplate: clear,
         };
       };
-      let alignment = align(Math.max(1, Math.floor(height / 3)));
+      let primaryHeight = Math.max(1, Math.floor(height / 3));
+      if (expected !== undefined) {
+        const pad = tolerance(expected);
+        const maxPrimary = Math.max(
+          Math.floor(height / 6),
+          Math.floor(height - expected - pad - 2),
+        );
+        primaryHeight = Math.max(1, Math.min(primaryHeight, maxPrimary));
+      }
+      let alignment = align(primaryHeight);
       if (alignment.score < 0.7) {
         const retry = align(Math.max(1, Math.floor(height / 5)));
         if (retry.score >= 0.85) alignment = retry;
@@ -913,6 +1036,16 @@ const stitchKeyframes = async (
       recoveryFrame = null;
       recoveryFrame = await decodeMatAtIndex(firstIndex);
     }
+    const predictedHeight = plan
+      ? frameHeight +
+        predictions.reduce((sum, delta) => sum + Math.round(delta), 0)
+      : totalHeight;
+    if (!checkCanvasLimits(frameWidth, predictedHeight, useIosMemoryMode)) {
+      throw new ProcessingError(
+        "output_too_large",
+        `Output dimensions ${frameWidth}x${predictedHeight} exceed safe browser canvas limits.`,
+      );
+    }
     stitchedImage = new cv.Mat(
       totalHeight,
       frameWidth,
@@ -960,14 +1093,17 @@ const stitchKeyframes = async (
         const { score, vOffset, hOffset, recoverySafe } = offset;
         if (plan && expected !== undefined) {
           const time = plan[frameIndex]!.time;
+          const tol = tolerance(expected);
+          const allowZero = expected <= tol;
           addLog(`Seam ${frameIndex} at ${time}: ${vOffset} (${score})`);
           if (
             score < 0.7 ||
-            vOffset <= 0 ||
+            (allowZero ? vOffset < 0 : vOffset <= 0) ||
             vOffset > height ||
-            Math.abs(vOffset - expected) > tolerance(expected)
+            Math.abs(vOffset - expected) > tol
           ) {
-            throw new Error(
+            throw new ProcessingError(
+              "seam_verification_failed",
               `Unverified full-resolution seam at ${time}s: expected ${expected}, got ${vOffset}, score ${score}`,
             );
           }
@@ -1012,6 +1148,12 @@ const stitchKeyframes = async (
       );
       currentY += footerHeight;
     }
+    if (!checkCanvasLimits(frameWidth, currentY, useIosMemoryMode)) {
+      throw new ProcessingError(
+        "output_too_large",
+        `Output dimensions ${frameWidth}x${currentY} exceed safe browser canvas limits.`,
+      );
+    }
     if (plan && currentY < totalHeight) {
       const verified = stitchedImage.roi(
         new cv.Rect(0, 0, frameWidth, currentY),
@@ -1037,28 +1179,20 @@ const stitchKeyframes = async (
 
 async function processTrajectory(
   cv: Cv,
-  video: HTMLVideoElement,
+  source: FrameSource,
   log: (s: string) => void,
   progress: (p: number) => void,
+  useIosMemoryMode: boolean,
 ) {
-  const { videoWidth: w, videoHeight: h, duration } = video;
+  const { width: w, height: h, duration } = source;
   if (!Number.isFinite(duration) || duration <= 0 || !w || !h)
     throw new Error("Missing video metadata");
-  video.pause();
-  video.muted = true;
-  const canvas = document.createElement("canvas");
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  if (!ctx) throw new Error("No analysis canvas");
   const samples: Sample[] = [],
     all: Sample[] = [],
-    controls: Mat[] = [];
+    rawControls: { time: number; mat: Mat }[] = [];
   let previous: Mat | undefined, accumulator: Mat | undefined;
   const read = async (time: number, base = false, save = false) => {
-    const rgba = cv.matFromImageData(
-      await readVideoFrame(video, time, ctx, w, h),
-    );
+    const rgba = cv.matFromImageData(await source.readFrameRgba(time, w, h));
     try {
       const sample = summarize(cv, rgba, time);
       all.push(sample);
@@ -1070,7 +1204,7 @@ async function processTrajectory(
           cv.cvtColor(scaled, gray, cv.COLOR_RGBA2GRAY);
           accumulator ??= cv.Mat.zeros(gray.rows, gray.cols, cv.CV_32F);
           if (previous) addMotion(cv, accumulator, previous, gray);
-          if (save) controls.push(gray.clone());
+          if (save) rawControls.push({ time, mat: gray.clone() });
         } catch (error) {
           gray.delete();
           throw error;
@@ -1094,9 +1228,12 @@ async function processTrajectory(
     const times = Array.from({ length: count }, (_, i) => i * stride);
     const end = Math.max(0, duration - 0.001);
     if (end > times.at(-1)! + 0.001) times.push(end);
+    const keepCount = Math.min(16, times.length);
     const keep = new Set(
-      Array.from({ length: 8 }, (_, i) =>
-        Math.round((i * (times.length - 1)) / 7),
+      Array.from({ length: keepCount }, (_, i) =>
+        keepCount === 1
+          ? 0
+          : Math.round((i * (times.length - 1)) / (keepCount - 1)),
       ),
     );
     for (const [i, time] of times.entries()) {
@@ -1110,80 +1247,133 @@ async function processTrajectory(
     if (!region) return null;
     region.outsideMask.delete();
     const body = clampRectToFrame(region.refinedWindow, w, h);
-    const plan = await trajectory(cv, samples, body, read, log);
+    const { plan, cleanStartTime, cleanEndTime } = await trajectory(
+      cv,
+      samples,
+      body,
+      read,
+      log,
+      region.activeCols,
+    );
     previous?.delete();
     previous = undefined;
     all.splice(0).forEach((s) => s.rows.delete());
-    log(`V2 document positions: ${JSON.stringify(plan)}`);
-    progress(75);
-    return await stitchKeyframes(
-      video,
-      plan.map((_, i) => i),
-      body,
-      controls,
-      [],
-      log,
-      (p) => progress(75 + p * 0.2),
-      plan,
-    );
+    const initialControlCount = rawControls.length;
+    const controls: Mat[] = [];
+    try {
+      for (const entry of rawControls.splice(0)) {
+        if (
+          entry.time >= cleanStartTime - 1e-4 &&
+          entry.time <= cleanEndTime + 1e-4
+        ) {
+          controls.push(entry.mat);
+        } else {
+          entry.mat.delete();
+        }
+      }
+      const trimmedControls = controls.length < initialControlCount;
+      if (trimmedControls && controls.length < 6 && plan.length >= 3) {
+        controls.splice(0).forEach((m) => m.delete());
+        const backfillCount = Math.min(8, plan.length);
+        for (let i = 0; i < backfillCount; i++) {
+          const idx = Math.round((i * (plan.length - 1)) / (backfillCount - 1));
+          const rgba = cv.matFromImageData(
+            await source.readFrameRgba(plan[idx]!.time, w, h),
+          );
+          const scaled = new cv.Mat();
+          const gray = new cv.Mat();
+          try {
+            cv.resize(rgba, scaled, new cv.Size(0, 0), 0.5, 0.5, cv.INTER_AREA);
+            cv.cvtColor(scaled, gray, cv.COLOR_RGBA2GRAY);
+            controls.push(gray);
+          } catch (error) {
+            gray.delete();
+            throw error;
+          } finally {
+            scaled.delete();
+            rgba.delete();
+          }
+        }
+      }
+      log(`V2 document positions: ${JSON.stringify(plan)}`);
+      progress(75);
+      return await stitchKeyframes(
+        source,
+        plan.map((_, i) => i),
+        body,
+        controls,
+        [],
+        log,
+        (p) => progress(75 + p * 0.2),
+        useIosMemoryMode,
+        plan,
+        region.activeHorizontalRange,
+      );
+    } finally {
+      controls.forEach((m) => m.delete());
+    }
   } finally {
     accumulator?.delete();
     previous?.delete();
-    controls.forEach((m) => m.delete());
+    rawControls.forEach((entry) => entry.mat.delete());
     all.forEach((s) => s.rows.delete());
   }
 }
 
-export const processVideo = async (
-  videoElement: HTMLVideoElement,
-  addLog: (message: string) => void,
-  outputCanvas: HTMLCanvasElement,
-  updateProgress: (progress: number) => void,
-  algorithm: "v1" | "v2" = "v1",
-): Promise<"success" | "empty_output" | "processing_failed"> => {
-  addLog("Processing video with OpenCV.js");
-  updateProgress(5);
-
+async function stitchFrameSourceToMat(
+  cv: Cv,
+  source: FrameSource,
+  options: {
+    algorithm: "v1" | "v2";
+    useIosMemoryMode: boolean;
+    addLog: (message: string) => void;
+    updateProgress: (progress: number) => void;
+    onFailureReason?: (reason: ProcessingFailureReason) => void;
+  },
+): Promise<Mat | null> {
+  const {
+    algorithm,
+    useIosMemoryMode,
+    addLog,
+    updateProgress,
+    onFailureReason,
+  } = options;
   let lowResGray: any[] = [];
   let outsideMask: any = null;
-  let stitchedImage: any = null;
 
   try {
-    const cv = await getOpenCV();
-    addLog(
-      `OpenCV.js runtime ready${isLikelyIOS ? " (iOS memory mode)" : ""}.`,
-    );
-    updateProgress(10);
     if (algorithm === "v2") {
       addLog("Web algorithm V2");
-      stitchedImage = await processTrajectory(
+      const stitchedImage = await processTrajectory(
         cv,
-        videoElement,
+        source,
         addLog,
         updateProgress,
+        useIosMemoryMode,
       );
-      if (!stitchedImage) return "empty_output";
-      cv.imshow(outputCanvas, stitchedImage);
-      updateProgress(100);
-      return "success";
+      if (!stitchedImage) {
+        onFailureReason?.("no_scrolling_area");
+        return null;
+      }
+      return stitchedImage;
     }
 
-    const frameResult = await extractFrames(videoElement, addLog, (p) =>
+    const frameResult = await extractFrames(source, addLog, (p) =>
       updateProgress(10 + p * 0.2),
     ); // 10-30%
     lowResGray = frameResult.lowResGray;
 
     if (lowResGray.length < 2) {
       addLog("Not enough frames to process.");
-      lowResGray.forEach((frame: any) => frame.delete());
-      return "empty_output";
+      onFailureReason?.("no_scrolling_area");
+      return null;
     }
     updateProgress(30);
 
     const windowInfo = await findRefinedScrollingWindow(lowResGray, addLog);
     if (!windowInfo) {
-      lowResGray.forEach((frame: any) => frame.delete());
-      return "empty_output";
+      onFailureReason?.("no_scrolling_area");
+      return null;
     }
     updateProgress(50);
 
@@ -1212,41 +1402,32 @@ export const processVideo = async (
 
     if (cleanKeyframeIndices.length === 0) {
       addLog("No keyframes after filtering.");
-      lowResGray.forEach((frame: any) => frame.delete());
-      return "empty_output";
+      onFailureReason?.("no_scrolling_area");
+      return null;
     }
 
-    stitchedImage = await stitchKeyframes(
-      videoElement,
+    const stitchedImage = await stitchKeyframes(
+      source,
       cleanKeyframeIndices,
       refinedWindow,
       lowResGray,
       candidateKeyframeIndices,
       addLog,
       (p) => updateProgress(80 + p * 0.15),
+      useIosMemoryMode,
     );
     updateProgress(95);
 
-    if (!stitchedImage) return "empty_output";
-    cv.imshow(outputCanvas, stitchedImage);
-    updateProgress(100);
-    return "success";
-  } catch (error) {
-    const cv = await getOpenCV().catch(() => null);
-    const errorMessage = getErrorMessage(error, cv);
-    addLog(`Error processing video: ${errorMessage}`);
-    console.error("Video processing error:", error);
-    return "processing_failed";
+    if (!stitchedImage) {
+      onFailureReason?.("no_scrolling_area");
+      return null;
+    }
+    return stitchedImage;
   } finally {
-    // Ensure all resources are cleaned up
     try {
       if (outsideMask) {
         outsideMask.delete();
       }
-      if (stitchedImage) {
-        stitchedImage.delete();
-      }
-
       lowResGray.forEach((frame: any) => {
         if (frame) {
           try {
@@ -1256,6 +1437,138 @@ export const processVideo = async (
           }
         }
       });
+    } catch (cleanupError) {
+      console.error("Error during cleanup:", cleanupError);
+    }
+  }
+}
+
+export interface ProcessFrameSourceOptions {
+  algorithm?: "v1" | "v2";
+  useIosMemoryMode?: boolean;
+  addLog?: (message: string) => void;
+  updateProgress?: (progress: number) => void;
+}
+
+export interface ProcessFrameSourceResult {
+  status: "success" | "empty_output" | "processing_failed";
+  failureReason?: ProcessingFailureReason;
+  frame?: StitchedFrame;
+}
+
+export const processFrameSource = async (
+  source: FrameSource,
+  options: ProcessFrameSourceOptions = {},
+): Promise<ProcessFrameSourceResult> => {
+  const {
+    algorithm = "v1",
+    useIosMemoryMode = isLikelyIOS,
+    addLog = () => {},
+    updateProgress = () => {},
+  } = options;
+  addLog("Processing video with OpenCV.js");
+  updateProgress(5);
+
+  let failureReason: ProcessingFailureReason | undefined;
+  let stitchedImage: any = null;
+
+  try {
+    const cv = await getOpenCV();
+    addLog(
+      `OpenCV.js runtime ready${useIosMemoryMode ? " (iOS memory mode)" : ""}.`,
+    );
+    updateProgress(10);
+    stitchedImage = await stitchFrameSourceToMat(cv, source, {
+      algorithm,
+      useIosMemoryMode,
+      addLog,
+      updateProgress,
+      onFailureReason: (reason) => {
+        failureReason = reason;
+      },
+    });
+    if (!stitchedImage) {
+      return {
+        status: "empty_output",
+        failureReason: failureReason ?? "no_scrolling_area",
+      };
+    }
+    const frame: StitchedFrame = {
+      data: new Uint8Array(stitchedImage.data),
+      width: stitchedImage.cols,
+      height: stitchedImage.rows,
+    };
+    updateProgress(100);
+    return { status: "success", frame };
+  } catch (error) {
+    const cv = await getOpenCV().catch(() => null);
+    const errorMessage = getErrorMessage(error, cv);
+    const reason: ProcessingFailureReason =
+      error instanceof ProcessingError ? error.reason : "unknown";
+    addLog(`Error processing video: ${errorMessage}`);
+    console.error("Video processing error:", error);
+    return { status: "processing_failed", failureReason: reason };
+  } finally {
+    try {
+      if (stitchedImage) {
+        stitchedImage.delete();
+      }
+    } catch (cleanupError) {
+      console.error("Error during cleanup:", cleanupError);
+    }
+  }
+};
+
+export const processVideo = async (
+  videoElement: HTMLVideoElement,
+  addLog: (message: string) => void,
+  outputCanvas: HTMLCanvasElement,
+  updateProgress: (progress: number) => void,
+  algorithm: "v1" | "v2" = "v1",
+  onFailureReason?: (reason: ProcessingFailureReason) => void,
+): Promise<"success" | "empty_output" | "processing_failed"> => {
+  addLog("Processing video with OpenCV.js");
+  updateProgress(5);
+
+  let stitchedImage: any = null;
+  let source: FrameSource | null = null;
+
+  try {
+    const cv = await getOpenCV();
+    addLog(
+      `OpenCV.js runtime ready${isLikelyIOS ? " (iOS memory mode)" : ""}.`,
+    );
+    updateProgress(10);
+    source = await createBrowserVideoFrameSource(videoElement, addLog);
+    stitchedImage = await stitchFrameSourceToMat(cv, source, {
+      algorithm,
+      useIosMemoryMode: isLikelyIOS,
+      addLog,
+      updateProgress,
+      onFailureReason,
+    });
+    if (!stitchedImage) {
+      return "empty_output";
+    }
+    cv.imshow(outputCanvas, stitchedImage);
+    updateProgress(100);
+    return "success";
+  } catch (error) {
+    const cv = await getOpenCV().catch(() => null);
+    const errorMessage = getErrorMessage(error, cv);
+    onFailureReason?.(
+      error instanceof ProcessingError ? error.reason : "unknown",
+    );
+    addLog(`Error processing video: ${errorMessage}`);
+    console.error("Video processing error:", error);
+    return "processing_failed";
+  } finally {
+    // Ensure all resources are cleaned up
+    try {
+      source?.close?.();
+      if (stitchedImage) {
+        stitchedImage.delete();
+      }
     } catch (cleanupError) {
       console.error("Error during cleanup:", cleanupError);
     }

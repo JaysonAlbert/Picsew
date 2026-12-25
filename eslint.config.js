@@ -81,10 +81,19 @@ const config = [
     },
   },
   {
-    files: ["vitest.config.ts"],
+    files: ["vitest.config.ts", "vitest.video-gate.config.ts"],
     languageOptions: {
       globals: {
         ...globals.node,
+      },
+    },
+  },
+  {
+    files: ["scripts/video-gate/**/*.ts"],
+    languageOptions: {
+      globals: {
+        ...globals.node,
+        ...globals.vitest,
       },
     },
   },

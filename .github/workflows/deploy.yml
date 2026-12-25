@@ -13,23 +13,23 @@ env:
   VITE_APP_VERSION: ${{ github.sha }}
 
 jobs:
-  deploy:
-    name: Test and Build
+  verify-core:
+    name: Core Checks & Browser-Free Video Gate
     runs-on: ubuntu-24.04
-    
+
     steps:
     - name: Checkout code
       uses: actions/checkout@v4
       with:
         fetch-depth: 0
         filter: blob:none
-      
+
     - name: Setup Node.js
       uses: actions/setup-node@v4
       with:
         node-version: ${{ env.NODE_VERSION }}
         cache: 'npm'
-        
+
     - name: Check change records for the proposed commits
       if: github.event_name == 'pull_request'
       env:
@@ -39,34 +39,96 @@ jobs:
         node --test scripts/agent/check-improvement-log.test.mjs
         npm run log:check -- --base "$BASE_SHA" --head "$HEAD_SHA"
 
+    - name: Ensure FFmpeg is installed
+      run: |
+        if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+        fi
+        ffmpeg -version | head -n 1
+
     - name: Install dependencies
       run: npm ci
 
-    - name: Install Playwright Chromium and WebKit
-      run: npx playwright install --with-deps chromium webkit
-      
     - name: Run type checking
       run: npm run typecheck
-      
+
     - name: Run linting
       run: npm run lint
 
     - name: Run unit tests
       run: npm run test:unit
-      
-    - name: Run E2E tests
-      run: npm run test:e2e
-      
+
+    - name: Run browser-free video regression gate
+      run: npm run test:video:gate
+
+  verify-browsers:
+    name: Browser E2E (${{ matrix.project }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - project: chromium
+            install: chromium
+          - project: firefox
+            install: firefox
+          - project: mobile-webkit
+            install: webkit
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+        filter: blob:none
+
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ env.NODE_VERSION }}
+        cache: 'npm'
+
+    - name: Install dependencies
+      run: npm ci
+
+    - name: Install Playwright browser (${{ matrix.install }})
+      run: npx playwright install --with-deps ${{ matrix.install }}
+
+    - name: Run browser E2E tests (${{ matrix.project }})
+      run: npx playwright test --project=${{ matrix.project }} --grep-invert "\[video\]"
+
     - name: Retain failed synthetic image evidence
       if: failure()
       uses: actions/upload-artifact@v4
       with:
-        name: synthetic-stitching-failure
+        name: synthetic-stitching-failure-${{ matrix.project }}
         path: |
           test-results/floating-overlay-*/stitched.png
           test-results/floating-overlay-*/diagnostics.json
         retention-days: 7
         if-no-files-found: ignore
+
+  deploy:
+    name: Build and Deploy
+    needs: [verify-core, verify-browsers]
+    runs-on: ubuntu-24.04
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+        filter: blob:none
+
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ env.NODE_VERSION }}
+        cache: 'npm'
+
+    - name: Install dependencies
+      run: npm ci
 
     - name: Build application
       run: npm run build
