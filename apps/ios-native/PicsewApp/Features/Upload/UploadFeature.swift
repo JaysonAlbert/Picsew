@@ -78,6 +78,14 @@ public struct UploadFeatureView: View {
                                     .foregroundStyle(PicsewPalette.ink)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
+
+                            Button("Report issue") {
+                                model.showFeedback()
+                            }
+                            .font(PicsewTypography.supportingStrong)
+                            .foregroundStyle(PicsewPalette.error)
+                            .padding(.top, PicsewSpacing.micro.value)
+                            .accessibilityIdentifier("upload.reportIssue")
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -96,7 +104,7 @@ public struct UploadFeatureView: View {
                         )
                         .stroke(PicsewPalette.error.opacity(0.28), lineWidth: 1)
                     )
-                    .accessibilityElement(children: .combine)
+                    .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("upload.errorMessage")
                 }
             }

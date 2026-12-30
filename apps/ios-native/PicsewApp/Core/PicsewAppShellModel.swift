@@ -24,6 +24,8 @@ public final class PicsewAppShellModel {
 
     private let pipeline: any PicsewAppPipelineRunning
     private let systemClient: PicsewSystemClient
+    private var processingTask: Task<Void, Never>?
+    private var processingToken: UUID?
 
     public init(
         composition: AppComposition = .bootstrap,
@@ -71,6 +73,9 @@ public final class PicsewAppShellModel {
     }
 
     public func clearSelection() {
+        processingToken = nil
+        processingTask?.cancel()
+        processingTask = nil
         selectedVideoURL = nil
         progress = nil
         progressHistory = []
@@ -105,12 +110,29 @@ public final class PicsewAppShellModel {
         route = .upload
     }
 
+    public func cancelProcessing() {
+        guard isRunning || processingTask != nil else { return }
+        processingToken = nil
+        processingTask?.cancel()
+        processingTask = nil
+        isRunning = false
+        progress = nil
+        progressHistory = []
+        failureCode = nil
+        errorMessage = nil
+        failureGuidance = nil
+        route = .upload
+    }
+
     public func startProcessing() async {
+        guard !isRunning else { return }
         guard let selectedVideoURL else {
             errorMessage = "Select a video before processing."
             return
         }
 
+        let runToken = UUID()
+        processingToken = runToken
         route = .processing
         isRunning = true
         failureCode = nil
@@ -123,27 +145,56 @@ public final class PicsewAppShellModel {
         progressHistory = []
 
         let progressBridge = ProgressBridge { [weak self] progress in
-            guard let self else { return }
+            guard let self, self.processingToken == runToken, self.isRunning else { return }
             self.progress = progress
             self.progressHistory.append(progress.stage)
         }
 
-        do {
-            let pipelineResult = try await pipeline.run(
-                videoURL: selectedVideoURL,
-                onProgress: progressBridge.callback
-            )
-            result = pipelineResult
-            route = .preview
-        } catch {
-            let presentation = PicsewStitchingFailureMapper.presentation(for: error)
-            failureCode = presentation.code
-            errorMessage = presentation.title
-            failureGuidance = presentation.guidance
-            route = .upload
+        let task = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let pipelineResult = try await self.pipeline.run(
+                    videoURL: selectedVideoURL,
+                    onProgress: progressBridge.callback
+                )
+                try Task.checkCancellation()
+                guard self.processingToken == runToken else { return }
+                self.result = pipelineResult
+                self.route = .preview
+            } catch is CancellationError {
+                guard self.processingToken == runToken else { return }
+                self.progress = nil
+                self.progressHistory = []
+                self.failureCode = nil
+                self.errorMessage = nil
+                self.failureGuidance = nil
+                self.route = .upload
+            } catch {
+                guard self.processingToken == runToken else { return }
+                if Task.isCancelled {
+                    self.progress = nil
+                    self.progressHistory = []
+                    self.failureCode = nil
+                    self.errorMessage = nil
+                    self.failureGuidance = nil
+                } else {
+                    let presentation = PicsewStitchingFailureMapper.presentation(for: error)
+                    self.failureCode = presentation.code
+                    self.errorMessage = presentation.title
+                    self.failureGuidance = presentation.guidance
+                }
+                self.route = .upload
+            }
+
+            if self.processingToken == runToken {
+                self.isRunning = false
+                self.processingTask = nil
+                self.processingToken = nil
+            }
         }
 
-        isRunning = false
+        processingTask = task
+        await task.value
     }
 
     public func prepareShareIfNeeded() async {

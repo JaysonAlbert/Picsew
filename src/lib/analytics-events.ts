@@ -37,6 +37,12 @@ export type TaskErrorCode =
   | "media_decode_failed"
   | "unexpected_stitching_failure";
 export type ExportMethod = "download" | "share";
+export type CancelReason =
+  | "clear"
+  | "replace"
+  | "reset"
+  | "share_cancelled"
+  | "processing_cancelled";
 
 const fileSizes = [10, 25, 50, 100, 250, 500];
 const durations = [10, 30, 60, 120, 300];
@@ -129,7 +135,13 @@ const enumParams: Record<string, readonly string[]> = {
   task_stage: ["import", "generate", "export"],
   export_method: ["download", "share"],
   task_outcome: ["dispatched", "error", "cancelled"],
-  cancel_reason: ["clear", "replace", "reset", "share_cancelled"],
+  cancel_reason: [
+    "clear",
+    "replace",
+    "reset",
+    "share_cancelled",
+    "processing_cancelled",
+  ],
   feedback_stage: ["upload", "processing", "preview", "export"],
   feedback_category: ["bug_report", "feature_request", "processing_failure"],
   feedback_mode: ["remote", "local_queue"],

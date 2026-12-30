@@ -11,7 +11,7 @@ export const STITCHING_FAILURE_CODES = [
 
 export type StitchingFailureCode = (typeof STITCHING_FAILURE_CODES)[number];
 
-export type ProcessVideoResult = "success" | StitchingFailureCode;
+export type ProcessVideoResult = "success" | "cancelled" | StitchingFailureCode;
 
 const STITCHING_FAILURE_CODE_SET: ReadonlySet<string> = new Set(
   STITCHING_FAILURE_CODES,

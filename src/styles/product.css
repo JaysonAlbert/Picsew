@@ -962,6 +962,20 @@ body {
   line-height: 1.35;
 }
 
+.product-processing-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px 12px;
+}
+
+.product-processing-cancel {
+  width: auto;
+  min-height: 36px;
+  padding: 6px 14px;
+}
+
 /* Preview base */
 .product-preview-stage {
   padding: 0;
@@ -1448,6 +1462,10 @@ body {
 }
 
 .product-action-feedback {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 10px;
   width: 100%;
   margin: 0;
   padding: 8px 12px;

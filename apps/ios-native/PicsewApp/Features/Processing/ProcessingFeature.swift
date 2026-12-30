@@ -39,6 +39,21 @@ public struct ProcessingFeatureView: View {
                 .frame(minHeight: geometry.size.height)
             }
         }
+        .safeAreaInset(edge: .bottom) {
+            PicsewBottomActionTray {
+                Button {
+                    model.cancelProcessing()
+                } label: {
+                    Text("Cancel")
+                        .frame(maxWidth: .infinity, minHeight: PicsewMetrics.touchTarget)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(PicsewButtonStyle(.secondary))
+                .accessibilityLabel("Cancel processing")
+                .accessibilityIdentifier("processing.cancel")
+            }
+            .accessibilityIdentifier("processing.bottomBar")
+        }
     }
 
     private var progressRing: some View {

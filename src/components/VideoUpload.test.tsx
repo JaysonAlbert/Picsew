@@ -1,13 +1,39 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { STITCHING_FAILURE_CODES } from "../lib/stitching-errors";
-import { VideoUpload } from "./VideoUpload";
+import { VideoUpload, isSupportedVideoFile } from "./VideoUpload";
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
     t: (key: string) => key,
   }),
 }));
+
+describe("isSupportedVideoFile", () => {
+  it("accepts standard video MIME types and empty-MIME supported video extensions", () => {
+    expect(isSupportedVideoFile({ name: "clip.mp4", type: "video/mp4" })).toBe(
+      true,
+    );
+    expect(
+      isSupportedVideoFile({ name: "clip.mov", type: "video/quicktime" }),
+    ).toBe(true);
+    expect(isSupportedVideoFile({ name: "clip.mp4", type: "" })).toBe(true);
+    expect(isSupportedVideoFile({ name: "clip.MOV", type: "" })).toBe(true);
+    expect(isSupportedVideoFile({ name: "clip.m4v", type: "" })).toBe(true);
+    expect(isSupportedVideoFile({ name: "clip.webm", type: "" })).toBe(true);
+  });
+
+  it("rejects non-video MIME types and unknown empty-MIME extensions", () => {
+    expect(isSupportedVideoFile({ name: "photo.png", type: "image/png" })).toBe(
+      false,
+    );
+    expect(isSupportedVideoFile({ name: "fake.mp4", type: "image/png" })).toBe(
+      false,
+    );
+    expect(isSupportedVideoFile({ name: "notes.txt", type: "" })).toBe(false);
+    expect(isSupportedVideoFile({ name: "photo.jpg", type: "" })).toBe(false);
+  });
+});
 
 describe("VideoUpload", () => {
   it("renders the simplified upload stage and local processing note", () => {
@@ -103,7 +129,6 @@ describe("VideoUpload", () => {
     expect(markup).toContain("upload.errors.recording");
     expect(markup).not.toContain('data-testid="upload-report-issue"');
   });
-
   it("keeps the primary action disabled without error when engineStatus is idle and no video is selected", () => {
     const markup = renderToStaticMarkup(
       <VideoUpload

@@ -113,6 +113,7 @@ export default function App() {
   const taskRef = useRef<AnalyticsTask | null>(null);
   const videoPickerRef = useRef<HTMLButtonElement>(null);
   const processingRef = useRef(false);
+  const abortControllerRef = useRef<AbortController | null>(null);
   const exportingRef = useRef(false);
   const generatedObjectUrlRef = useRef<string | null>(null);
   const isMountedRef = useRef(true);
@@ -135,6 +136,12 @@ export default function App() {
         URL.revokeObjectURL(generatedObjectUrlRef.current);
         generatedObjectUrlRef.current = null;
       }
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
     };
   }, []);
 
@@ -301,6 +308,20 @@ export default function App() {
     }
   };
 
+  const handleCancelProcessing = () => {
+    const controller = abortControllerRef.current;
+    if (!controller) return;
+    controller.abort();
+    abortControllerRef.current = null;
+    taskRef.current?.cancel("processing_cancelled");
+    taskRef.current = null;
+    setProcessProgress(0);
+    setLastProcessingError(null);
+    setLastFailureCode(null);
+    setProcessingFailureReason(null);
+    setCurrentStep("upload");
+  };
+
   const handleStartProcessing = async (): Promise<void> => {
     if (
       processingRef.current ||
@@ -310,9 +331,15 @@ export default function App() {
     )
       return;
     processingRef.current = true;
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
     const video = videoRef.current;
     const canvas = canvasRef.current;
-    if (lastProcessingError !== null && video && !isNativeIos) {
+    if (
+      (lastProcessingError !== null || taskRef.current === null) &&
+      video &&
+      !isNativeIos
+    ) {
       taskRef.current = new AnalyticsTask(
         getVideoFileAnalytics(selection.file, selection.source),
       );
@@ -345,17 +372,25 @@ export default function App() {
         throw new Error("Video or canvas ref not available");
       }
       const addProcessingLog = (message: string) => {
+        if (controller.signal.aborted) return;
         console.log(message);
         setProcessingLogs((previous) => [...previous.slice(-199), message]);
       };
       canvas.width = 0;
       canvas.height = 0;
       const { processVideo } = await import("./lib/picsew");
+      if (controller.signal.aborted) {
+        return;
+      }
       const result = await processVideo(
         video,
         addProcessingLog,
         canvas,
-        (progress) => setProcessProgress(Math.round(progress)),
+        (progress) => {
+          if (!controller.signal.aborted) {
+            setProcessProgress(Math.round(progress));
+          }
+        },
         !isNativeIos &&
           new URLSearchParams(window.location.search).get("algorithm") === "v2"
           ? "v2"
@@ -363,7 +398,11 @@ export default function App() {
         (reason) => {
           reportedReason = reason;
         },
+        controller.signal,
       );
+      if (controller.signal.aborted || result === "cancelled") {
+        return;
+      }
       if (result !== "success") {
         failureCode = result;
         resolvedFailureCode = normalizeStitchingFailureCode(result);
@@ -377,10 +416,19 @@ export default function App() {
         resolvedFailureCode = "unexpected_stitching_failure";
         throw new Error("No screenshot was generated.");
       }
+      if (controller.signal.aborted) {
+        return;
+      }
       task?.generated();
       replaceGeneratedImage(exported.url, exported.objectUrl);
       setCurrentStep("preview");
     } catch (error) {
+      if (
+        controller.signal.aborted ||
+        (error instanceof Error && error.name === "AbortError")
+      ) {
+        return;
+      }
       setLastFailureCode(
         resolvedFailureCode ?? normalizeStitchingFailureCode(failureCode),
       );
@@ -392,11 +440,16 @@ export default function App() {
       console.error("Processing failed:", error);
       setCurrentStep("upload");
     } finally {
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
       processingRef.current = false;
     }
   };
 
   const handleReset = () => {
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
     taskRef.current?.cancel("reset");
     taskRef.current = null;
     setIsUtilityMenuOpen(false);
@@ -660,7 +713,10 @@ export default function App() {
               <h1>{t("app.routes.processing.title")}</h1>
               <p>{t("app.routes.processing.subtitle")}</p>
             </div>
-            <ProcessingView progress={processProgress} />
+            <ProcessingView
+              progress={processProgress}
+              onCancel={handleCancelProcessing}
+            />
           </>
         ) : (
           <PreviewView

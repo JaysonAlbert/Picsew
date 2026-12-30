@@ -223,6 +223,9 @@ test("localized generation failure retains the recording and retries through exp
   await expect(page.getByRole("alert")).toContainText("无法生成长截图");
   await expect(page.getByRole("alert")).toContainText("反馈问题");
   await expect(
+    page.getByRole("alert").getByRole("button", { name: "反馈问题" }),
+  ).toBeVisible();
+  await expect(
     page.getByText("alice@example.com-secret.mov", { exact: true }),
   ).toBeVisible();
   await page.screenshot({

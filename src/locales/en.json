@@ -166,6 +166,7 @@
       "recording": "Choose another recording your browser can play.",
       "engine": "Couldn’t load the screenshot engine. Reload the page, then choose your recording again.",
       "generation": "Couldn’t create a screenshot. Try again or choose another recording.",
+      "unsupportedFile": "Unsupported file type. Choose an MP4, MOV, M4V, or WebM recording.",
       "reportIssue": "Report issue",
       "causes": {
         "insufficient_frames": {
@@ -244,7 +245,8 @@
       "stitch": "Stitch image"
     },
     "waitMessage": "This usually takes a moment, depending on video length and complexity.",
-    "keepOpen": "Keep this page open."
+    "keepOpen": "Keep this page open.",
+    "cancel": "Cancel"
   },
   "preview": {
     "complete": {

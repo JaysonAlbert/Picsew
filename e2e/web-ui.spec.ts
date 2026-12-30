@@ -713,6 +713,90 @@ test("precision studio fixes feedback buttons, anchored menu, theme toggle, and 
     .toBeCloseTo(fitted!.width, 0);
 });
 
+test("upload rejection alerts, empty-MIME video acceptance, processing cancel, and typed failure feedback link", async ({
+  page,
+}, testInfo) => {
+  await prepareJourney(page);
+  let callCount = 0;
+  await page.route("**/src/lib/picsew.ts*", (route) => {
+    callCount += 1;
+    return route.fulfill({
+      contentType: "application/javascript",
+      body: `let runs = 0;
+      export async function processVideo(video, log, canvas, progress, algorithm, onFailureReason, signal) {
+        runs += 1;
+        progress(35);
+        if (runs === 1) {
+          return await new Promise((resolve) => {
+            const onAbort = () => resolve("cancelled");
+            if (signal?.aborted) return resolve("cancelled");
+            signal?.addEventListener("abort", onAbort, { once: true });
+          });
+        }
+        return "no_scrolling_motion";
+      }`,
+    });
+  });
+
+  await page.goto("/");
+
+  // 1. Unsupported file triggers inline alert
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "screenshot.png",
+    mimeType: "image/png",
+    buffer: Buffer.from("not a video"),
+  });
+  await expect(page.getByRole("alert")).toContainText("Unsupported file type");
+  await page.screenshot({
+    path: testInfo.outputPath("upload-unsupported-alert.png"),
+  });
+
+  // 2. Empty-MIME .mp4 is accepted and clears the alert
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "empty-mime-recording.mp4",
+    mimeType: "",
+    buffer: Buffer.from("empty mime video fixture"),
+  });
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(
+    page.getByText("empty-mime-recording.mp4", { exact: true }),
+  ).toBeVisible();
+
+  // 3. Cancel during processing returns to upload without an error banner
+  await page
+    .getByRole("button", { name: "Create screenshot", exact: true })
+    .click();
+  await expect(page.getByRole("progressbar")).toHaveAttribute(
+    "aria-valuenow",
+    "35",
+  );
+  const cancelBtn = page.getByRole("button", { name: "Cancel", exact: true });
+  await expect(cancelBtn).toBeVisible();
+  await page.screenshot({
+    path: testInfo.outputPath("processing-with-cancel.png"),
+  });
+  await cancelBtn.click();
+  await expect(page.getByTestId("upload-stage-card")).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+
+  // 4. Retry hits no_scrolling_motion -> typed error banner + inline Report issue button
+  await page
+    .getByRole("button", { name: "Create screenshot", exact: true })
+    .click();
+  const banner = page.getByTestId("upload-error-banner");
+  await expect(banner).toContainText("No scrolling motion detected");
+  const reportBtn = page.getByTestId("upload-report-issue");
+  await expect(reportBtn).toBeVisible();
+  await page.screenshot({
+    path: testInfo.outputPath("upload-typed-failure-alert.png"),
+  });
+
+  // 5. Clicking Report issue opens FeedbackPage
+  await reportBtn.click();
+  await expect(page.getByTestId("feedback-page")).toBeVisible();
+  expect(callCount).toBeGreaterThanOrEqual(1);
+});
+
 test("typed stitching failure shows inline recovery banner, opens feedback with logs, and clears on reset", async ({
   page,
 }, testInfo) => {

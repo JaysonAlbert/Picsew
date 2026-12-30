@@ -70,6 +70,17 @@
 - 实际改动 — 基于 `9bfa091`，在 `docs/features/web-algorithm-v2.md` 记录同步访问约束。`src/lib/floating-overlays.ts` 只在同步检测期间持有选中帧的视图，不复制像素，不跨调用保存。`src/lib/floating-overlays.test.ts` 同时验证读取次数和区域结果。
 - 结果与证据 — 首次单测每个样本读取 23855 次，优化后 1 次且识别区域相同。`npm run test:unit` 86/86 通过，`npm run check` 零错误、7 条原有警告，`npm run build` 成功并提示包体积。若将来引入异步或 WebAssembly 内存扩容需重新评估视图有效性。新候选的两轮视频及资源数据附在 #63。
 
+## 2026-12-30 · upload-alerts-failure-recovery-cancel-01 · 改动前
+
+- 问题与原因 — `upload-alerts-failure-recovery-cancel`。`src/components/VideoUpload.tsx` 仅接受 `file.type.startsWith("video/")`，对非视频或空 MIME 的视频静默忽略；`src/App.tsx` 虽记录了 `empty_output`、`resources_unavailable` 和 `processing_failed`，却只向界面传递布尔值 `generationFailed` 且缺少反馈入口；Web `ProcessingView` 与 iOS `ProcessingFeature` 均未提供取消按钮。拟按 `docs/features/upload-alerts-failure-recovery-cancel.md` 补齐上传校验提示、分原因恢复引导与内联反馈入口，以及 Web 和 iOS 的协作式取消。
+- 预期 — 拖入、选择或粘贴非视频文件时显示 `role="alert"` 提示，选择有效录屏或清除时消失；空 MIME 的 `.mp4`/`.mov`/`.m4v`/`.webm` 正常进入元数据校验；三类失败码展示各自排查提示与内联反馈入口；Web 与 iOS 处理中点击取消后安全中止并返回上传页且不弹错误横幅，不泄漏 OpenCV `Mat`，原有正常上传、拼接、预览与导出流程不变。
+- 环境 — 基线 `977a462`，Linux 沙箱（Node 22、Vitest、Playwright、ESLint/TypeScript）；计划运行单测、类型与 lint 检查、Web E2E 测试、构建与变更日志校验，iOS Swift 变更因缺少 Xcode/Swift 工具链采用静态审查并在交付说明中标注。
+
+## 2026-12-30 · upload-alerts-failure-recovery-cancel-01 · 评估后
+
+- 实际改动 — 基于 `977a462`：`docs/features/upload-alerts-failure-recovery-cancel.md` 记录设计与验收标准；`src/components/VideoUpload.tsx` 导出 `isSupportedVideoFile` 支持空 MIME 的 `.mp4`/`.mov`/`.m4v`/`.webm` 并在拖拽/选择/粘贴非视频时展示 `role="alert"`，同时按 `failureCode` 映射差异化排查文案并内联打开反馈页按钮；`src/components/ProcessingView.tsx` 与 `src/styles/product.css` 在保持处理卡片紧凑（<=360px）的前提下加入取消按钮；`src/App.tsx` 追踪 `lastFailureCode`、传入 `onOpenFeedback` 并通过 `AbortController` 接入协作式取消；`src/lib/picsew.ts` 为 `processVideo` 及内部帧解码/拼接阶段加入 `AbortSignal` 校验与 `Mat` 清理；`src/lib/analytics-events.ts` 与 `src/lib/analytics-task.ts` 增加 `processing_cancelled` 取消原因；`src/locales/en.json` 与 `src/locales/zh.json` 补齐中英文文案；`apps/ios-native/PicsewApp/Core/PicsewAppShellModel.swift`、`apps/ios-native/PicsewApp/Features/Processing/ProcessingFeature.swift` 与 `apps/ios-native/PicsewApp/Features/Upload/UploadFeature.swift` 增加任务追踪、`cancelProcessing()`、取消按钮与内联反馈按钮；`src/components/VideoUpload.test.tsx`、`src/components/ProcessingView.test.tsx`、`src/lib/picsew-result.test.ts`、`src/lib/analytics-events.test.ts`、`src/lib/analytics-task.test.ts`、`e2e/web-ui.spec.ts`、`e2e/analytics.spec.ts` 及 `apps/ios-native/PicsewApp/Tests/PicsewAppTests/PicsewAppTests.swift` 补充单元与交互测试。
+- 结果与证据 — 初次 E2E 运行发现取消按钮因 `.app-secondary-action` 的 `width: 100%` 换行导致桌面处理卡片高度为 370px–386px 超过 360px 门禁，设为 `width: auto` 后全部恢复；`npm run check` 0 错误（7 条原有警告）；`npm run test:unit` 18 文件 93/93 通过；`node --test scripts/agent/check-improvement-log.test.mjs` 3/3 通过；`PICSEW_VIDEO_E2E=1 npx playwright test e2e/web-ui.spec.ts e2e/analytics.spec.ts` 28/28 通过；`npm run build` 构建成功。剩余风险：Linux 沙箱无 Xcode/Swift 工具链，未在本地执行 iOS `xcodebuild`/`swift test`，需在 macOS CI（`ios-native-harness.yml`）验证；沙箱未安装 Playwright 对应版本的 Chromium/WebKit 二进制，完整 `test:video:gate` 需在含完整浏览器/编解码器环境复核。
+
 ## 2026-12-24 · web-scroll-05 · 改动前
 
 - 问题与原因 — `web-scroll`。评审 `827bdc2` 发现五类结构性边界缺陷：串行链接缺少开头系统遮罩裁剪与中途瞬态遮挡跨帧桥接，且 `depth >= 3` 对长录屏快滑补帧不足；`selectCoverage` 的 `0.72h` 跳过中点阈值高于 `measureSeam` 首选 `h/3` 模板的可测上限 `0.667h`；V2 在原始全时间轴预取 8 帧悬浮检测样本未剔除末尾遮罩；24 列全宽投影易被桌面静态侧边栏的 `delta=0` 峰压低区分度，固定 `±5` 抑制窗不利于大字/高分屏；跨帧冲突硬编码 `3px`、缺少 iOS 缩放小步和 Canvas 上限保护、`toDataURL` 占用额外 JS 堆，且失败原因被吞成通用错误。保持多条带纵向 NCC + 位姿图轨迹 + 单遍限窗验证的核心范式，升级为活跃列弹性位姿图方案，避免重做为易漂移的 2D 关键点/光流。
@@ -102,6 +113,17 @@
 
 - 实际改动 — 新建私有仓库 `JaysonAlbert/picsew-private-fixtures` 并更新其 `README.md` 约定原字节存放路径与 SHA-256。本仓更新 `docs/features/browser-free-video-gate.md`、`fixtures/recordings/README.md` 与 `AGENTS.md` 记录私有素材仓 CI 接入与清理规则；在 `.gitignore` 忽略 `/.private-fixtures/`；在 `.github/workflows/deploy.yml` 的 `verify-core` 增加凭据检测（优先 `PRIVATE_FIXTURES_DEPLOY_KEY` 只读 Deploy Key，回退 `PRIVATE_FIXTURES_TOKEN` 只读 Fine-grained PAT，支持 `vars.PRIVATE_FIXTURES_REPO` 覆盖）、`persist-credentials: false` + `lfs: true` + `fetch-depth: 1` 拉取至 `.private-fixtures/`、兼容目录与扁平布局的拷贝暂存、按凭据存在与否切换 `PICSEW_REQUIRE_PRIVATE_VIDEOS` 以及 `if: always()` 清理步骤；在 `src/lib/deploy-workflow.test.ts` 新增私有素材仓契约单测。
 - 结果与证据 — `npx prettier --write` 已通过（同步格式化了 `docs/features/browser-free-video-gate.md`）；`npm run check` 0 错误（7 条原有警告）；`npm run build` 成功（`10.82s`）；`npm run test:unit` 18/18 文件、102/102 项通过（含 `deploy-workflow.test.ts` 6/6）；`node --test scripts/agent/check-improvement-log.test.mjs` 3/3 通过。环境未安装 PyYAML，`.github/workflows/deploy.yml` 的完整 YAML 解析与无凭据回退路径将在推送 PR #65 后由 GitHub Actions 直接验证。**剩余待办与风险**：4 段原始 HEVC 录屏尚未上传至 `JaysonAlbert/picsew-private-fixtures`，且 `JaysonAlbert/Picsew` 尚未配置 `PRIVATE_FIXTURES_DEPLOY_KEY` / `PRIVATE_FIXTURES_TOKEN`；在用户完成上传与 Secret 配置并复跑 `Core Checks & Browser-Free Video Gate` 确认 21/21 全绿前，PR #65 保持 Draft 不合并。
+
+## 2026-12-30 · upload-alerts-failure-recovery-cancel-02 · 改动前
+
+- 问题与原因 — `upload-alerts-failure-recovery-cancel`。上游 `main`（`cbf8df1`）合入 `FrameSource` 抽象与结构化 `ProcessingFailureReason` 后，PR #81 分支在 `src/App.tsx`、`src/components/VideoUpload.tsx`、`src/lib/picsew.ts`、`src/locales/en.json`、`src/locales/zh.json` 与 `PICSEW-IMPROVEMENT-LOG.md` 出现合并冲突，需以 `git merge` 合并最新 `main` 并保留双方能力。
+- 预期 — 将 `AbortSignal` 协作式取消接入 `createBrowserVideoFrameSource`、`stitchFrameSourceToMat`、`processVideo`（第 7 参数，保留第 6 参数 `onFailureReason`）；在 `VideoUpload` 优先展示具体 `generationFailureReason` 并在缺失或 `unknown` 时回退 `failureCode` 同时保留内联反馈入口；所有单测、类型/lint、构建与 Web E2E 全绿。
+- 环境 — 基于 `e4a506c` 合并 `origin/main`（`cbf8df1`），Linux 沙箱（Node 22、Vitest、Playwright Chrome、ESLint/TypeScript）；沙箱未安装 `ffmpeg`/`ffprobe` 与 Xcode/Swift。
+
+## 2026-12-30 · upload-alerts-failure-recovery-cancel-02 · 评估后
+
+- 实际改动 — 合并 `origin/main`（`cbf8df1`）并解决冲突：`src/lib/picsew.ts` 在 `createBrowserVideoFrameSource`、`extractFrames`、`stitchKeyframes`、`processTrajectory`、`stitchFrameSourceToMat` 与 `processVideo`（第 6 参 `onFailureReason`，第 7 参 `signal`）保留 `FrameSource` 流水线并透传 `AbortSignal`；`src/App.tsx` 与 `src/components/VideoUpload.tsx` 同时保留 `processingFailureReason`、`failureCode` 与 `onOpenFeedback`；`src/locales/en.json` 与 `src/locales/zh.json` 合并两侧错误文案；`src/lib/picsew-result.test.ts` 与 `e2e/web-ui.spec.ts` 同步 `processVideo` 第 7 参数签名。
+- 结果与证据 — `npm run check` 0 错误（7 条原有警告）；`npm run test:unit` 18 文件 109/109 通过；`node --test scripts/agent/check-improvement-log.test.mjs` 3/3 通过；`npx prettier --check` 全部通过；`PICSEW_VIDEO_E2E=1 npx playwright test e2e/web-ui.spec.ts e2e/analytics.spec.ts` 28/28 通过；`npm run build` 成功。剩余风险：Linux 沙箱未安装 `ffmpeg`/`ffprobe` 与 Xcode/Swift，无浏览器视频门禁与 iOS 单测将由 CI（`deploy.yml` 与 `ios-native-harness.yml`）验证。
 
 ## 2026-12-29 · web-defer-opencv-01 · 改动前
 
@@ -223,3 +245,15 @@
 
 - 实际改动 — 在 `src/lib/stitching-errors.ts` 新增 `mapProcessingFailureReasonToCode` 映射 `ProcessingFailureReason` 到 `StitchingFailureCode`；在 `src/lib/scroll-trajectory.ts` 保留主分支 V2 位姿图改进与 `ProcessingError`；在 `src/lib/picsew.ts` 融合 `FrameSource`、`createBrowserVideoFrameSource`、`stitchFrameSourceToMat`、`processFrameSource` 与 `processVideo` 的类型化返回值及 `onFailureReason` 回调；在 `src/App.tsx`、`src/components/VideoUpload.tsx`、`src/locales/en.json`、`src/locales/zh.json` 保留内联错误横幅与 `Report issue` 入口并兼容 `output_too_large` 提示；更新 `src/lib/scroll-v2.test.ts` 中 `processVideo` 返回状态断言。
 - 结果与证据 — `npm run check` 零错误（7 条既有 Playwright 警告），`npm run test:unit` 18 文件 107/107 通过，`npm run build` 成功，`node --test scripts/agent/check-improvement-log.test.mjs` 3/3 通过，`npm run ios:harness:check` 通过，`PICSEW_VIDEO_E2E=1 npx playwright test e2e/analytics.spec.ts e2e/web-ui.spec.ts` 28/28 通过。
+
+## 2026-12-30 · upload-alerts-failure-recovery-cancel-03 · 改动前
+
+- 问题与原因 — `upload-alerts-failure-recovery-cancel`。将最新 `origin/main`（`1c2b9c7`，包含 PR #82 的 6 类类型化拼接失败码与语义错误横幅、PR #80/#78/#77 清理与依赖对齐、PR #68 原生顺序解码）合并到 PR #81 时，在上传提示、处理取消、iOS ShellModel 与测试文件存在合并冲突。需保留主分支的 `StitchingFailureCode`、`product-error-banner` 和 `PicsewStitchingFailureMapper` 语义错误横幅，同时保留本分支的上传文件类型即时校验（`isSupportedVideoFile` / `unsupportedFile`）、Web 与原生 iOS 协作式取消处理（`AbortSignal` / `cancelProcessing()`）以及原生端内联 `Report issue` 入口。
+- 预期 — 合并后所有类型检查、静态检查、单元测试、构建、Playwright E2E 与 `log:check` 均通过，无功能回退或冲突残留。
+- 环境 — 特性分支合并 `origin/main`（`1c2b9c7`），Linux 沙箱运行 `npm run check`、`npm run test:unit`、`npm run build`、`PICSEW_VIDEO_E2E=1 npx playwright test e2e/web-ui.spec.ts e2e/analytics.spec.ts`、`npx prettier --check` 与 `npm run log:check`。
+
+## 2026-12-30 · upload-alerts-failure-recovery-cancel-03 · 评估后
+
+- 实际改动 — 在 `src/lib/stitching-errors.ts` 将 `"cancelled"` 并入 `ProcessVideoResult`；在 `src/lib/picsew.ts` 合并 `AbortSignal` 取消逻辑与 `StitchingError` 类型化错误及 `onFailureCode` 回调；在 `src/App.tsx` 与 `src/components/VideoUpload.tsx` 保留主分支 6 类 `StitchingFailureCode` 语义错误横幅与 `onReportIssue`，同时保留 `isSupportedVideoFile` 校验与 `unsupportedFile` 提示、`AbortController` 取消与 `processing_cancelled` 埋点；同步合并 `src/locales/en.json`、`src/locales/zh.json`、`src/styles/product.css`、`src/lib/picsew-result.test.ts`、`src/lib/analytics-events.test.ts`、`src/components/VideoUpload.test.tsx`、`e2e/analytics.spec.ts` 与 `e2e/web-ui.spec.ts`；在 `apps/ios-native/PicsewApp/Core/PicsewAppShellModel.swift` 合并 `Task`/`processingToken` 取消机制与 `PicsewStitchingFailureMapper` 错误映射，在 `apps/ios-native/PicsewApp/Features/Upload/UploadFeature.swift` 保留语义错误横幅样式并整合内联 `Report issue` 按钮。
+- 结果与证据 — `npm run check` 零错误（7 条既有 Playwright 警告）；`npm run test:unit` 18 文件 121/121 通过；`npm run build` 成功；`node --test scripts/agent/check-improvement-log.test.mjs` 3/3 通过；`npx prettier --check` 全部通过；`PICSEW_VIDEO_E2E=1 npx playwright test e2e/web-ui.spec.ts e2e/analytics.spec.ts` 30/30 通过；`npm run log:check` 通过。原生 iOS Swift 单测待 macOS CI（`ios-native-harness.yml`）验证。
+

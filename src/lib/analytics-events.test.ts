@@ -49,8 +49,13 @@ describe("analytics privacy boundary", () => {
         feedback_category: "private",
         error_code: "processing_failed",
         task_stage: "generate",
+        cancel_reason: "processing_cancelled",
       }),
-    ).toEqual({ error_code: "processing_failed", task_stage: "generate" });
+    ).toEqual({
+      error_code: "processing_failed",
+      task_stage: "generate",
+      cancel_reason: "processing_cancelled",
+    });
     expect(
       sanitizeAnalyticsParams({
         error_code: "no_scrolling_motion",

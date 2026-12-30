@@ -108,7 +108,7 @@ describe("one in-memory accepted-file task", () => {
     task.dispatched("download");
     expect(names().filter((n) => n === "task_finished")).toHaveLength(1);
   });
-  it.each(["clear", "replace", "reset"] as const)(
+  it.each(["clear", "replace", "reset", "processing_cancelled"] as const)(
     "records %s as cancellation, without inventing success",
     (reason) => {
       const { task, names, emit } = setup();

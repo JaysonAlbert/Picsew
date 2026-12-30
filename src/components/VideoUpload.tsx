@@ -68,6 +68,17 @@ function ScrollRecordingIcon() {
   );
 }
 
+const SUPPORTED_VIDEO_EXTENSION = /\.(mp4|mov|m4v|webm)$/i;
+
+export function isSupportedVideoFile(
+  file: Pick<File, "type" | "name">,
+): boolean {
+  if (file.type) {
+    return file.type.startsWith("video/");
+  }
+  return SUPPORTED_VIDEO_EXTENSION.test(file.name);
+}
+
 function formatDurationClock(seconds: number): string {
   const total = Math.max(0, Math.round(seconds));
   const mins = Math.floor(total / 60);
@@ -97,6 +108,11 @@ export function VideoUpload({
   const { t } = useTranslation();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isDragging, setIsDragging] = useState(false);
+  const [unsupportedFileError, setUnsupportedFileError] = useState(false);
+
+  useEffect(() => {
+    setUnsupportedFileError(false);
+  }, [selectedVideo]);
 
   useEffect(() => {
     if (supportsNativeImport || typeof window === "undefined") {
@@ -117,15 +133,22 @@ export function VideoUpload({
       const items = event.clipboardData?.items;
       if (!items) return;
 
+      let sawFileItem = false;
       for (const item of Array.from(items)) {
-        if (item.kind === "file" && item.type.startsWith("video/")) {
-          const pastedFile = item.getAsFile();
-          if (pastedFile) {
-            event.preventDefault();
-            onVideoSelect(pastedFile, "drop");
-            return;
-          }
+        if (item.kind !== "file") continue;
+        sawFileItem = true;
+        const pastedFile = item.getAsFile();
+        if (pastedFile && isSupportedVideoFile(pastedFile)) {
+          event.preventDefault();
+          setUnsupportedFileError(false);
+          onVideoSelect(pastedFile, "drop");
+          return;
         }
+      }
+
+      if (sawFileItem) {
+        event.preventDefault();
+        setUnsupportedFileError(true);
       }
     };
 
@@ -142,12 +165,17 @@ export function VideoUpload({
     failureCode ?? (generationFailed ? "unexpected_stitching_failure" : null);
   const hasGenerationFailure = resolvedFailureCode !== null;
   const isStitchingErrorBanner =
-    !engineFailed && !recordingUnreadable && hasGenerationFailure;
+    !engineFailed &&
+    !unsupportedFileError &&
+    !recordingUnreadable &&
+    hasGenerationFailure;
   const staticFeedbackKey = engineFailed
     ? "upload.errors.engine"
-    : recordingUnreadable
-      ? "upload.errors.recording"
-      : null;
+    : unsupportedFileError
+      ? "upload.errors.unsupportedFile"
+      : recordingUnreadable
+        ? "upload.errors.recording"
+        : null;
   const errorBannerGuidanceKey =
     generationFailureReason === "output_too_large"
       ? "upload.errors.reasons.output_too_large"
@@ -188,16 +216,24 @@ export function VideoUpload({
     setIsDragging(false);
 
     const file = e.dataTransfer.files?.[0];
-    if (file && file.type.startsWith("video/")) {
+    if (!file) return;
+    if (isSupportedVideoFile(file)) {
+      setUnsupportedFileError(false);
       onVideoSelect(file, "drop");
+    } else {
+      setUnsupportedFileError(true);
     }
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = "";
-    if (file && file.type.startsWith("video/")) {
+    if (!file) return;
+    if (isSupportedVideoFile(file)) {
+      setUnsupportedFileError(false);
       onVideoSelect(file, "picker");
+    } else {
+      setUnsupportedFileError(true);
     }
   };
 
@@ -205,6 +241,7 @@ export function VideoUpload({
     if (fileInputRef.current) {
       fileInputRef.current.value = "";
     }
+    setUnsupportedFileError(false);
     onVideoSelect(null);
   };
 

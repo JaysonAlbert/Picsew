@@ -166,6 +166,7 @@
       "recording": "请选择另一段浏览器可以播放的录屏。",
       "engine": "截图引擎加载失败。请重新加载页面，再选择录屏。",
       "generation": "无法生成长截图。请重试，或换一段录屏。",
+      "unsupportedFile": "不支持该文件格式。请选择 MP4、MOV、M4V 或 WebM 录屏视频。",
       "reportIssue": "反馈问题",
       "causes": {
         "insufficient_frames": {
@@ -244,7 +245,8 @@
       "stitch": "拼接长截图"
     },
     "waitMessage": "请稍候，处理时间会受到视频长度和内容复杂度影响。",
-    "keepOpen": "生成过程中请保持当前页面开启。"
+    "keepOpen": "生成过程中请保持当前页面开启。",
+    "cancel": "取消"
   },
   "preview": {
     "complete": {
