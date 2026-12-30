@@ -1261,3 +1261,443 @@ export const processVideo = async (
     }
   }
 };
+
+export type ProcessImagesResult =
+  | "success"
+  | "too_few_images"
+  | "mismatched_dimensions"
+  | "unreliable_overlap"
+  | "empty_output"
+  | "processing_failed";
+
+const decodeImageFileToImageData = async (file: File): Promise<ImageData> => {
+  if (typeof createImageBitmap === "function") {
+    const bitmap = await createImageBitmap(file);
+    try {
+      const decodeScale = getFullResDecodeScale(
+        bitmap.width,
+        bitmap.height,
+        isLikelyIOS,
+      );
+      const width = Math.max(1, Math.floor(bitmap.width * decodeScale));
+      const height = Math.max(1, Math.floor(bitmap.height * decodeScale));
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const context = canvas.getContext("2d", { willReadFrequently: true });
+      if (!context) {
+        throw new Error("Could not get 2D context for image decoding.");
+      }
+      context.drawImage(bitmap, 0, 0, width, height);
+      return context.getImageData(0, 0, width, height);
+    } finally {
+      bitmap.close();
+    }
+  }
+
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error(`Failed to decode ${file.name}.`));
+      img.src = objectUrl;
+    });
+    const decodeScale = getFullResDecodeScale(
+      image.naturalWidth,
+      image.naturalHeight,
+      isLikelyIOS,
+    );
+    const width = Math.max(1, Math.floor(image.naturalWidth * decodeScale));
+    const height = Math.max(1, Math.floor(image.naturalHeight * decodeScale));
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    if (!context) {
+      throw new Error("Could not get 2D context for image decoding.");
+    }
+    context.drawImage(image, 0, 0, width, height);
+    return context.getImageData(0, 0, width, height);
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+};
+
+export const stitchStaticImageFrames = async (
+  cv: Awaited<ReturnType<typeof getOpenCV>>,
+  decodeFrame: (index: number) => Promise<any>,
+  frameCount: number,
+  addLog: (message: string) => void,
+  updateProgress: (progress: number) => void,
+): Promise<
+  | { status: "success"; stitchedImage: any }
+  | { status: Exclude<ProcessImagesResult, "success">; stitchedImage: null }
+> => {
+  if (frameCount < 2) {
+    addLog("At least 2 screenshots are required to stitch.");
+    return { status: "too_few_images", stitchedImage: null };
+  }
+
+  const rawLowResGray: any[] = [];
+  const lowResGray: any[] = [];
+  let outsideMask: any = null;
+  let prevFrame: any = null;
+  let stitchedImage: any = null;
+
+  try {
+    let expectedWidth: number | null = null;
+    const heights: number[] = [];
+
+    for (let i = 0; i < frameCount; i++) {
+      const frame = await decodeFrame(i);
+      try {
+        if (!frame || frame.cols <= 0 || frame.rows <= 0) {
+          return { status: "empty_output", stitchedImage: null };
+        }
+        if (expectedWidth === null) {
+          expectedWidth = frame.cols;
+        } else if (frame.cols !== expectedWidth) {
+          addLog(
+            `Mismatched screenshot width at index ${i}: expected ${expectedWidth}, got ${frame.cols}.`,
+          );
+          return { status: "mismatched_dimensions", stitchedImage: null };
+        }
+        heights.push(frame.rows);
+
+        const gray = new cv.Mat();
+        const scaled = new cv.Mat();
+        try {
+          if (frame.channels() === 1) {
+            frame.copyTo(gray);
+          } else {
+            cv.cvtColor(frame, gray, cv.COLOR_RGBA2GRAY);
+          }
+          cv.resize(gray, scaled, new cv.Size(0, 0), 0.5, 0.5, cv.INTER_AREA);
+          rawLowResGray.push(scaled);
+        } catch (error) {
+          scaled.delete();
+          throw error;
+        } finally {
+          gray.delete();
+        }
+      } finally {
+        frame?.delete();
+      }
+      updateProgress(10 + ((i + 1) / frameCount) * 20);
+    }
+
+    if (expectedWidth === null || heights.length < 2) {
+      return { status: "empty_output", stitchedImage: null };
+    }
+
+    const minHeight = Math.min(...heights);
+    const lowMinHeight = Math.min(...rawLowResGray.map((m) => m.rows));
+    const lowWidth = rawLowResGray[0].cols;
+    for (const mat of rawLowResGray) {
+      if (mat.rows === lowMinHeight) {
+        lowResGray.push(mat);
+      } else {
+        const cropped = mat
+          .roi(new cv.Rect(0, 0, lowWidth, lowMinHeight))
+          .clone();
+        mat.delete();
+        lowResGray.push(cropped);
+      }
+    }
+    rawLowResGray.length = 0;
+
+    let refinedWindow: Rect | null = null;
+    if (frameCount >= 3) {
+      const windowInfo = await findRefinedScrollingWindow(lowResGray, addLog);
+      if (windowInfo) {
+        outsideMask = windowInfo.outsideMask;
+        const candidate = clampRectToFrame(
+          windowInfo.refinedWindow,
+          expectedWidth,
+          minHeight,
+        );
+        if (candidate.height >= Math.max(24, Math.floor(minHeight * 0.2))) {
+          refinedWindow = candidate;
+        }
+      }
+    }
+
+    if (!refinedWindow) {
+      const topInset = Math.floor(minHeight * 0.12);
+      const bottomInset = Math.floor(minHeight * 0.12);
+      refinedWindow = clampRectToFrame(
+        {
+          x: 0,
+          y: topInset,
+          width: expectedWidth,
+          height: Math.max(1, minHeight - topInset - bottomInset),
+        },
+        expectedWidth,
+        minHeight,
+      );
+      addLog(
+        `Using safe fallback scrollable band for ${frameCount} static screenshots: ${JSON.stringify(refinedWindow)}`,
+      );
+    }
+
+    if (outsideMask) {
+      outsideMask.delete();
+      outsideMask = null;
+    }
+    for (const mat of lowResGray.splice(0)) {
+      mat.delete();
+    }
+    updateProgress(40);
+
+    const { x, y, width, height } = refinedWindow;
+    const measurePair = (previous: any, current: any) => {
+      const align = (stripY: number, stripHeight: number) =>
+        matchStrip(cv, previous, current, refinedWindow!, {
+          x,
+          y: stripY,
+          width,
+          height: stripHeight,
+        });
+
+      const bottomThird = Math.max(1, Math.floor(height / 3));
+      let best = align(y + height - bottomThird, bottomThird);
+
+      if (best.score < 0.7 || best.offset <= 0) {
+        const bottomFifth = Math.max(1, Math.floor(height / 5));
+        const retryBottom = align(y + height - bottomFifth, bottomFifth);
+        if (
+          retryBottom.offset > 0 &&
+          (best.offset <= 0 || retryBottom.score > best.score)
+        ) {
+          best = retryBottom;
+        }
+      }
+
+      if (best.score < 0.7 || best.offset <= 0) {
+        const middleQuarter = Math.max(1, Math.floor(height / 4));
+        const middleY =
+          y + Math.floor(height / 2) - Math.floor(middleQuarter / 2);
+        const retryMiddle = align(middleY, middleQuarter);
+        if (
+          retryMiddle.offset > 0 &&
+          (best.offset <= 0 || retryMiddle.score > best.score)
+        ) {
+          best = retryMiddle;
+        }
+      }
+
+      return best;
+    };
+
+    const offsets: Array<{ vOffset: number; hOffset: number; score: number }> =
+      [];
+    prevFrame = await decodeFrame(0);
+    for (let i = 1; i < frameCount; i++) {
+      let currFrame: any = await decodeFrame(i);
+      try {
+        const match = measurePair(prevFrame, currFrame);
+        addLog(
+          `Static seam ${i - 1}->${i}: vOffset=${match.offset}, hOffset=${match.horizontal}, score=${match.score.toFixed(3)}`,
+        );
+        if (match.score < 0.7 || match.offset <= 0 || match.offset > height) {
+          return { status: "unreliable_overlap", stitchedImage: null };
+        }
+        offsets.push({
+          vOffset: match.offset,
+          hOffset: match.horizontal,
+          score: match.score,
+        });
+        prevFrame.delete();
+        prevFrame = currFrame;
+        currFrame = null;
+      } finally {
+        currFrame?.delete();
+      }
+      updateProgress(40 + (i / (frameCount - 1)) * 30);
+    }
+    prevFrame.delete();
+    prevFrame = null;
+
+    const firstFrame = await decodeFrame(0);
+    let frameType: number;
+    const footerHeight = Math.max(0, heights[frameCount - 1]! - (y + height));
+    const totalHeight =
+      y +
+      height +
+      footerHeight +
+      offsets.reduce((sum, item) => sum + item.vOffset, 0);
+
+    try {
+      frameType = firstFrame.type();
+      stitchedImage = new cv.Mat(
+        totalHeight,
+        expectedWidth,
+        frameType,
+        new cv.Scalar(0, 0, 0, 0),
+      );
+      const copyPixels = (
+        frame: any,
+        source: Rect,
+        left: number,
+        top: number,
+      ) => {
+        const src = frame.roi(
+          new cv.Rect(source.x, source.y, source.width, source.height),
+        );
+        const dst = stitchedImage.roi(
+          new cv.Rect(left, top, source.width, source.height),
+        );
+        try {
+          src.copyTo(dst);
+        } finally {
+          dst.delete();
+          src.delete();
+        }
+      };
+
+      let currentY = y + height;
+      copyPixels(
+        firstFrame,
+        { x: 0, y: 0, width: expectedWidth, height: currentY },
+        0,
+        0,
+      );
+      firstFrame.delete();
+
+      for (let i = 1; i < frameCount; i++) {
+        const frame = await decodeFrame(i);
+        try {
+          const { vOffset, hOffset } = offsets[i - 1]!;
+          const rows = Math.max(0, Math.min(vOffset, height));
+          if (rows > 0) {
+            const copyWidth = width - Math.abs(hOffset);
+            if (copyWidth > 0) {
+              copyPixels(
+                frame,
+                {
+                  x: x + Math.max(0, -hOffset),
+                  y: y + height - rows,
+                  width: copyWidth,
+                  height: rows,
+                },
+                Math.max(0, hOffset),
+                currentY,
+              );
+            }
+            currentY += rows;
+          }
+          if (i === frameCount - 1 && footerHeight > 0) {
+            copyPixels(
+              frame,
+              {
+                x: 0,
+                y: y + height,
+                width: expectedWidth,
+                height: footerHeight,
+              },
+              0,
+              currentY,
+            );
+            currentY += footerHeight;
+          }
+        } finally {
+          frame.delete();
+        }
+        updateProgress(70 + (i / (frameCount - 1)) * 25);
+      }
+    } catch (error) {
+      try {
+        firstFrame.delete();
+      } catch {
+        // Already deleted
+      }
+      throw error;
+    }
+
+    const resultMat = stitchedImage;
+    stitchedImage = null;
+    return { status: "success", stitchedImage: resultMat };
+  } catch (error) {
+    if (stitchedImage) {
+      stitchedImage.delete();
+      stitchedImage = null;
+    }
+    throw error;
+  } finally {
+    prevFrame?.delete();
+    outsideMask?.delete();
+    for (const mat of rawLowResGray) {
+      try {
+        mat.delete();
+      } catch {
+        // Ignore deletion errors
+      }
+    }
+    for (const mat of lowResGray) {
+      try {
+        mat.delete();
+      } catch {
+        // Ignore deletion errors
+      }
+    }
+  }
+};
+
+export const processImages = async (
+  files: File[],
+  addLog: (message: string) => void,
+  outputCanvas: HTMLCanvasElement,
+  updateProgress: (progress: number) => void,
+): Promise<ProcessImagesResult> => {
+  addLog(`Processing ${files.length} static screenshot(s) with OpenCV.js`);
+  updateProgress(5);
+
+  if (files.length < 2) {
+    addLog("At least 2 screenshots are required.");
+    return "too_few_images";
+  }
+
+  let stitchedImage: any = null;
+  try {
+    const cv = await getOpenCV();
+    addLog(
+      `OpenCV.js runtime ready${isLikelyIOS ? " (iOS memory mode)" : ""}.`,
+    );
+    updateProgress(10);
+
+    const outcome = await stitchStaticImageFrames(
+      cv,
+      async (index) => {
+        const imageData = await decodeImageFileToImageData(files[index]!);
+        return cv.matFromImageData(imageData);
+      },
+      files.length,
+      addLog,
+      updateProgress,
+    );
+
+    if (outcome.status !== "success") {
+      return outcome.status;
+    }
+
+    stitchedImage = outcome.stitchedImage;
+    cv.imshow(outputCanvas, stitchedImage);
+    updateProgress(100);
+    return "success";
+  } catch (error) {
+    const cv = await getOpenCV().catch(() => null);
+    const errorMessage = getErrorMessage(error, cv);
+    addLog(`Error processing screenshots: ${errorMessage}`);
+    console.error("Static screenshot processing error:", error);
+    return "processing_failed";
+  } finally {
+    if (stitchedImage) {
+      try {
+        stitchedImage.delete();
+      } catch {
+        // Ignore deletion errors
+      }
+    }
+  }
+};

@@ -1,16 +1,27 @@
 import type { VideoSelectionSource } from "../lib/analytics-events";
-import { useEffect, useRef, useState, type Ref } from "react";
+import { useEffect, useMemo, useRef, useState, type Ref } from "react";
 import {
   Check,
+  ChevronLeft,
+  ChevronRight,
   FolderOpen,
+  GripHorizontal,
   Images,
   Play,
+  Plus,
   RefreshCw,
   ShieldCheck,
   Sparkles,
   UploadCloud,
+  X,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import {
+  MAX_WEB_SCREENSHOTS,
+  classifyIncomingFiles,
+  validateScreenshotBatch,
+  type SelectedScreenshot,
+} from "../lib/static-images";
 import { Button } from "./ui/button";
 import { Card } from "./ui/card";
 
@@ -20,22 +31,39 @@ type VideoMetadata = {
   height?: number;
 };
 
+export type UploadNotice = {
+  key: string;
+  params?: Record<string, string | number>;
+};
+
 interface VideoUploadProps {
   selectedVideo: File | null;
   videoPreviewUrl: string | null;
   videoMetadata?: VideoMetadata;
   onVideoSelect: (file: File | null, source?: VideoSelectionSource) => void;
+  selectedImages?: SelectedScreenshot[];
+  onImagesSelect?: (files: File[], source?: VideoSelectionSource) => void;
+  onImagesAdd?: (files: File[], source?: VideoSelectionSource) => void;
+  onImageRemove?: (id: string) => void;
+  onImagesReorder?: (fromIndex: number, toIndex: number) => void;
+  onClearSelection?: () => void;
   onStartProcessing: () => void;
   engineStatus: "loading" | "ready" | "failed";
   recordingStatus: "checking" | "ready" | "unreadable";
   generationFailed?: boolean;
+  inlineError?: UploadNotice | null;
+  onSelectionNotice?: (notice: UploadNotice | null) => void;
   videoPickerRef?: Ref<HTMLButtonElement>;
   onReload?: () => void;
   supportsNativeImport?: boolean;
   isPickingNativeVideo?: boolean;
   onPickFromPhotos?: () => Promise<void>;
   onPickFromFiles?: () => Promise<void>;
+  onAddMorePhotos?: () => Promise<void>;
+  onAddMoreFiles?: () => Promise<void>;
 }
+
+const REORDER_DRAG_MIME = "application/x-picsew-screenshot-index";
 
 function ScrollRecordingIcon() {
   return (
@@ -74,20 +102,100 @@ export function VideoUpload({
   videoPreviewUrl,
   videoMetadata,
   onVideoSelect,
+  selectedImages = [],
+  onImagesSelect,
+  onImagesAdd,
+  onImageRemove,
+  onImagesReorder,
+  onClearSelection,
   onStartProcessing,
   engineStatus,
   recordingStatus,
   generationFailed = false,
+  inlineError = null,
+  onSelectionNotice,
   videoPickerRef,
   onReload,
   supportsNativeImport = false,
   isPickingNativeVideo = false,
   onPickFromPhotos,
   onPickFromFiles,
+  onAddMorePhotos,
+  onAddMoreFiles,
 }: VideoUploadProps) {
   const { t } = useTranslation();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const pickerModeRef = useRef<"replace" | "append">("replace");
   const [isDragging, setIsDragging] = useState(false);
+  const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
+  const [dropTargetIndex, setDropTargetIndex] = useState<number | null>(null);
+  const [localNotice, setLocalNotice] = useState<UploadNotice | null>(null);
+
+  const hasImages = selectedImages.length > 0;
+  const hasSelection = !!selectedVideo || hasImages;
+
+  const imageValidation = useMemo(
+    () => validateScreenshotBatch(selectedImages),
+    [selectedImages],
+  );
+
+  const emitNotice = (notice: UploadNotice | null) => {
+    setLocalNotice(notice);
+    onSelectionNotice?.(notice);
+  };
+
+  const handleIncomingFiles = (
+    incoming: File[],
+    source: VideoSelectionSource,
+    mode: "replace" | "append",
+  ) => {
+    if (!incoming.length) return;
+
+    const classification = classifyIncomingFiles(incoming, {
+      imagesOnly: mode === "append",
+      existingImageCount: mode === "append" ? selectedImages.length : 0,
+      maxImages: MAX_WEB_SCREENSHOTS,
+    });
+
+    if (classification.kind === "invalid") {
+      emitNotice({
+        key:
+          classification.reason === "mixed_media"
+            ? "upload.errors.mixedMedia"
+            : "upload.errors.unsupportedFiles",
+      });
+      return;
+    }
+
+    if (classification.kind === "video") {
+      emitNotice(
+        classification.ignoredUnsupportedCount > 0
+          ? { key: "upload.errors.unsupportedFiles" }
+          : null,
+      );
+      onVideoSelect(classification.file, source);
+      return;
+    }
+
+    if (classification.truncatedCount > 0) {
+      emitNotice({
+        key: "upload.errors.tooManyImages",
+        params: { max: MAX_WEB_SCREENSHOTS },
+      });
+    } else if (classification.ignoredUnsupportedCount > 0) {
+      emitNotice({ key: "upload.errors.unsupportedFiles" });
+    } else {
+      emitNotice(null);
+    }
+
+    if (classification.files.length > 0) {
+      if (mode === "append") {
+        onImagesAdd?.(classification.files, source);
+      } else {
+        onImagesSelect?.(classification.files, source);
+      }
+    }
+  };
 
   useEffect(() => {
     if (supportsNativeImport || typeof window === "undefined") {
@@ -108,40 +216,67 @@ export function VideoUpload({
       const items = event.clipboardData?.items;
       if (!items) return;
 
+      const pastedFiles: File[] = [];
       for (const item of Array.from(items)) {
-        if (item.kind === "file" && item.type.startsWith("video/")) {
+        if (item.kind === "file") {
           const pastedFile = item.getAsFile();
           if (pastedFile) {
-            event.preventDefault();
-            onVideoSelect(pastedFile, "drop");
-            return;
+            pastedFiles.push(pastedFile);
           }
         }
+      }
+
+      if (pastedFiles.length > 0) {
+        event.preventDefault();
+        handleIncomingFiles(
+          pastedFiles,
+          "drop",
+          hasImages ? "append" : "replace",
+        );
       }
     };
 
     window.addEventListener("paste", handlePaste);
     return () => window.removeEventListener("paste", handlePaste);
-  }, [onVideoSelect, supportsNativeImport]);
+  });
 
-  const canCreate =
-    !!selectedVideo && recordingStatus === "ready" && engineStatus === "ready";
+  const canCreate = hasImages
+    ? imageValidation.canStitch && engineStatus === "ready"
+    : !!selectedVideo &&
+      recordingStatus === "ready" &&
+      engineStatus === "ready";
   const engineFailed = engineStatus === "failed";
   const recordingUnreadable =
     !!selectedVideo && recordingStatus === "unreadable";
-  const feedback = engineFailed
-    ? "upload.errors.engine"
+
+  const effectiveNotice = inlineError ?? localNotice;
+
+  const feedback: UploadNotice | null = engineFailed
+    ? { key: "upload.errors.engine" }
     : recordingUnreadable
-      ? "upload.errors.recording"
-      : generationFailed
-        ? "upload.errors.generation"
-        : null;
-  const actionLabel =
-    selectedVideo && !recordingUnreadable && !canCreate
-      ? "upload.loadingResources"
-      : generationFailed && !recordingUnreadable
-        ? "upload.retryProcessing"
-        : "upload.startProcessing";
+      ? { key: "upload.errors.recording" }
+      : hasImages && imageValidation.hasUnreadable
+        ? { key: "upload.errors.unreadableImages" }
+        : hasImages && imageValidation.hasMismatchedWidth
+          ? { key: "upload.errors.mismatchedWidths" }
+          : hasImages && imageValidation.hasTooFew
+            ? { key: "upload.errors.tooFewImages" }
+            : effectiveNotice
+              ? effectiveNotice
+              : generationFailed
+                ? { key: "upload.errors.generation" }
+                : null;
+
+  const isPreparing = hasImages
+    ? imageValidation.isChecking ||
+      (imageValidation.canStitch && engineStatus === "loading")
+    : !!selectedVideo && !recordingUnreadable && !canCreate;
+
+  const actionLabel = isPreparing
+    ? "upload.loadingResources"
+    : generationFailed && !recordingUnreadable && canCreate
+      ? "upload.retryProcessing"
+      : "upload.startProcessing";
 
   let sourceTitle = "upload.heroTitle";
   if (selectedVideo) {
@@ -151,14 +286,37 @@ export function VideoUpload({
         : recordingUnreadable
           ? "upload.unreadableTitle"
           : "upload.readyTitle";
+  } else if (hasImages) {
+    sourceTitle = imageValidation.isChecking
+      ? "upload.screenshots.checkingTitle"
+      : imageValidation.canStitch
+        ? "upload.readyTitle"
+        : "upload.screenshots.needsAttentionTitle";
   }
 
+  const openFilePicker = (mode: "replace" | "append") => {
+    pickerModeRef.current = mode;
+    if (fileInputRef.current) {
+      fileInputRef.current.accept =
+        mode === "append"
+          ? "image/png,image/jpeg,image/webp"
+          : "video/mp4,video/quicktime,video/*,image/png,image/jpeg,image/webp";
+      fileInputRef.current.click();
+    }
+  };
+
+  const isInternalReorderDrag = (e: React.DragEvent) =>
+    draggedIndex !== null ||
+    Array.from(e.dataTransfer.types).includes(REORDER_DRAG_MIME);
+
   const handleDragOver = (e: React.DragEvent) => {
+    if (isInternalReorderDrag(e)) return;
     e.preventDefault();
     setIsDragging(true);
   };
 
   const handleDragLeave = (e: React.DragEvent) => {
+    if (isInternalReorderDrag(e)) return;
     e.preventDefault();
     if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
       setIsDragging(false);
@@ -166,28 +324,40 @@ export function VideoUpload({
   };
 
   const handleDrop = (e: React.DragEvent) => {
+    if (isInternalReorderDrag(e)) return;
     e.preventDefault();
     setIsDragging(false);
 
-    const file = e.dataTransfer.files?.[0];
-    if (file && file.type.startsWith("video/")) {
-      onVideoSelect(file, "drop");
+    const droppedFiles = Array.from(e.dataTransfer.files ?? []);
+    if (droppedFiles.length > 0) {
+      handleIncomingFiles(
+        droppedFiles,
+        "drop",
+        hasImages ? "append" : "replace",
+      );
     }
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const pickedFiles = Array.from(e.target.files ?? []);
+    const mode = pickerModeRef.current;
+    pickerModeRef.current = "replace";
     e.target.value = "";
-    if (file && file.type.startsWith("video/")) {
-      onVideoSelect(file, "picker");
+    if (pickedFiles.length > 0) {
+      handleIncomingFiles(pickedFiles, "picker", mode);
     }
   };
 
-  const handleClearVideo = () => {
+  const handleClear = () => {
     if (fileInputRef.current) {
       fileInputRef.current.value = "";
     }
-    onVideoSelect(null);
+    emitNotice(null);
+    if (onClearSelection) {
+      onClearSelection();
+    } else {
+      onVideoSelect(null);
+    }
   };
 
   const hasDuration =
@@ -200,11 +370,17 @@ export function VideoUpload({
     videoMetadata.width > 0 &&
     videoMetadata.height > 0;
 
-  const statusTone = recordingUnreadable
-    ? "error"
-    : recordingStatus === "ready"
-      ? "ready"
-      : "checking";
+  const statusTone = hasImages
+    ? imageValidation.isChecking
+      ? "checking"
+      : imageValidation.canStitch
+        ? "ready"
+        : "error"
+    : recordingUnreadable
+      ? "error"
+      : recordingStatus === "ready"
+        ? "ready"
+        : "checking";
 
   const pickerButtons = (variant: "empty" | "selected") =>
     supportsNativeImport ? (
@@ -251,7 +427,7 @@ export function VideoUpload({
         ref={videoPickerRef}
         onClick={(event) => {
           event.stopPropagation();
-          fileInputRef.current?.click();
+          openFilePicker("replace");
         }}
       >
         {variant === "empty" ? (
@@ -261,11 +437,17 @@ export function VideoUpload({
         )}
         <span>
           {t(
-            variant === "empty" ? "upload.chooseVideo" : "upload.replaceVideo",
+            variant === "empty"
+              ? "upload.chooseVideo"
+              : hasImages
+                ? "upload.screenshots.replaceFiles"
+                : "upload.replaceVideo",
           )}
         </span>
       </Button>
     );
+
+  const canAddMore = selectedImages.length < MAX_WEB_SCREENSHOTS;
 
   return (
     <div className="product-route product-upload-route">
@@ -277,15 +459,230 @@ export function VideoUpload({
         onDrop={handleDrop}
       >
         <div
-          className={`product-source ${isDragging ? "product-source-active" : ""} ${selectedVideo ? "product-source-selected" : ""} ${selectedVideo && recordingStatus === "ready" ? "product-source-ready" : ""} ${recordingUnreadable ? "product-source-error" : ""}`}
+          className={`product-source ${isDragging ? "product-source-active" : ""} ${hasSelection ? "product-source-selected" : ""} ${hasImages ? "product-source-screenshots" : ""} ${hasSelection && statusTone === "ready" ? "product-source-ready" : ""} ${hasSelection && statusTone === "error" ? "product-source-error" : ""}`}
           data-testid="upload-dropzone"
           onClick={() => {
-            if (!supportsNativeImport && !selectedVideo) {
-              fileInputRef.current?.click();
+            if (!supportsNativeImport && !hasSelection) {
+              openFilePicker("replace");
             }
           }}
         >
-          {selectedVideo ? (
+          {hasImages ? (
+            <>
+              <div className="product-screenshots-header">
+                <div>
+                  <span
+                    className={`product-ready-pill product-ready-pill--${statusTone}`}
+                  >
+                    {statusTone === "ready" && (
+                      <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                    <span>{t(sourceTitle)}</span>
+                  </span>
+                </div>
+                <div className="product-screenshots-title-row">
+                  <h2 data-testid="screenshots-selected-heading">
+                    {t("upload.screenshots.selectedCount", {
+                      count: selectedImages.length,
+                    })}
+                  </h2>
+                  <div className="product-meta-chips">
+                    <span className="product-meta-chip">
+                      {imageValidation.formatLabel
+                        ? t("upload.screenshots.formatCount", {
+                            count: selectedImages.length,
+                            format: imageValidation.formatLabel,
+                          })
+                        : t("upload.screenshots.imageCount", {
+                            count: selectedImages.length,
+                          })}
+                    </span>
+                    {imageValidation.uniformDimensions && (
+                      <span className="product-meta-chip">
+                        {t("upload.meta.resolution", {
+                          width: imageValidation.uniformDimensions.width,
+                          height: imageValidation.uniformDimensions.height,
+                        })}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div
+                className="product-screenshots-grid"
+                data-testid="screenshot-strip"
+              >
+                {selectedImages.map((item, index) => {
+                  const isMismatched = imageValidation.mismatchedIds.has(
+                    item.id,
+                  );
+                  const isUnreadable = item.status === "unreadable";
+                  const hasItemError = isMismatched || isUnreadable;
+
+                  return (
+                    <div
+                      key={item.id}
+                      data-testid={`screenshot-item-${index}`}
+                      className={`product-screenshot-item ${hasItemError ? "product-screenshot-item--error" : ""} ${draggedIndex === index ? "product-screenshot-item--dragging" : ""} ${dropTargetIndex === index && draggedIndex !== index ? "product-screenshot-item--drop-target" : ""}`}
+                      draggable
+                      onDragStart={(event) => {
+                        setDraggedIndex(index);
+                        event.dataTransfer.effectAllowed = "move";
+                        event.dataTransfer.setData(
+                          REORDER_DRAG_MIME,
+                          String(index),
+                        );
+                      }}
+                      onDragOver={(event) => {
+                        if (!isInternalReorderDrag(event)) return;
+                        event.preventDefault();
+                        event.stopPropagation();
+                        event.dataTransfer.dropEffect = "move";
+                        setDropTargetIndex(index);
+                      }}
+                      onDragLeave={() => {
+                        if (dropTargetIndex === index) {
+                          setDropTargetIndex(null);
+                        }
+                      }}
+                      onDrop={(event) => {
+                        if (!isInternalReorderDrag(event)) return;
+                        event.preventDefault();
+                        event.stopPropagation();
+                        const fromRaw =
+                          draggedIndex ??
+                          Number(event.dataTransfer.getData(REORDER_DRAG_MIME));
+                        if (
+                          Number.isInteger(fromRaw) &&
+                          fromRaw >= 0 &&
+                          fromRaw !== index
+                        ) {
+                          onImagesReorder?.(fromRaw, index);
+                        }
+                        setDraggedIndex(null);
+                        setDropTargetIndex(null);
+                      }}
+                      onDragEnd={() => {
+                        setDraggedIndex(null);
+                        setDropTargetIndex(null);
+                      }}
+                    >
+                      <div className="product-screenshot-frame">
+                        <img
+                          src={item.previewUrl}
+                          alt={item.file.name}
+                          className="product-screenshot-img"
+                        />
+                        <span className="product-screenshot-badge">
+                          {index + 1}
+                        </span>
+                        <button
+                          type="button"
+                          className="product-screenshot-remove"
+                          aria-label={t("upload.screenshots.removeItem", {
+                            index: index + 1,
+                          })}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            onImageRemove?.(item.id);
+                          }}
+                        >
+                          <X className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                        {isUnreadable ? (
+                          <span className="product-screenshot-error-tag">
+                            {t("upload.screenshots.unreadableBadge")}
+                          </span>
+                        ) : isMismatched ? (
+                          <span className="product-screenshot-error-tag">
+                            {t("upload.screenshots.widthMismatchBadge")}
+                          </span>
+                        ) : null}
+                      </div>
+
+                      <div className="product-screenshot-controls">
+                        <button
+                          type="button"
+                          className="product-screenshot-reorder-btn"
+                          disabled={index === 0}
+                          aria-label={t("upload.screenshots.moveEarlier", {
+                            index: index + 1,
+                          })}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            onImagesReorder?.(index, index - 1);
+                          }}
+                        >
+                          <ChevronLeft
+                            className="h-3.5 w-3.5"
+                            aria-hidden="true"
+                          />
+                        </button>
+                        <span
+                          className="product-screenshot-drag-handle"
+                          aria-label={t("upload.screenshots.dragToReorder", {
+                            index: index + 1,
+                          })}
+                          title={t("upload.screenshots.dragToReorder", {
+                            index: index + 1,
+                          })}
+                        >
+                          <GripHorizontal
+                            className="h-4 w-4"
+                            aria-hidden="true"
+                          />
+                        </span>
+                        <button
+                          type="button"
+                          className="product-screenshot-reorder-btn"
+                          disabled={index === selectedImages.length - 1}
+                          aria-label={t("upload.screenshots.moveLater", {
+                            index: index + 1,
+                          })}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            onImagesReorder?.(index, index + 1);
+                          }}
+                        >
+                          <ChevronRight
+                            className="h-3.5 w-3.5"
+                            aria-hidden="true"
+                          />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {canAddMore && (
+                  <div className="product-screenshot-item">
+                    <button
+                      type="button"
+                      data-testid="add-more-screenshots"
+                      className="product-screenshot-add-tile"
+                      disabled={supportsNativeImport && isPickingNativeVideo}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        if (supportsNativeImport) {
+                          void (onAddMorePhotos ?? onAddMoreFiles)?.();
+                        } else {
+                          openFilePicker("append");
+                        }
+                      }}
+                    >
+                      <Plus className="h-5 w-5" aria-hidden="true" />
+                      <span>{t("upload.screenshots.addMore")}</span>
+                    </button>
+                    <span
+                      className="product-screenshot-add-spacer"
+                      aria-hidden="true"
+                    />
+                  </div>
+                )}
+              </div>
+            </>
+          ) : selectedVideo ? (
             <>
               <div className="product-video-thumb" aria-hidden="true">
                 <div className="product-video-thumb-notch" />
@@ -372,7 +769,7 @@ export function VideoUpload({
             </>
           )}
         </div>
-        {selectedVideo && (
+        {hasSelection && (
           <div className="product-source-actions product-source-actions--selected">
             {pickerButtons("selected")}
           </div>
@@ -391,7 +788,8 @@ export function VideoUpload({
         <input
           ref={fileInputRef}
           type="file"
-          accept="video/mp4,video/quicktime,video/*"
+          multiple
+          accept="video/mp4,video/quicktime,video/*,image/png,image/jpeg,image/webp"
           onChange={handleFileChange}
           className="hidden"
         />
@@ -403,7 +801,7 @@ export function VideoUpload({
       <div data-testid="upload-action-tray" className="app-actions-tray">
         {feedback && (
           <p role="alert" className="product-action-feedback">
-            {t(feedback)}
+            {t(feedback.key, feedback.params)}
           </p>
         )}
         <div className="product-primary-row">
@@ -417,10 +815,10 @@ export function VideoUpload({
             )}
             <span>{t(engineFailed ? "upload.reloadPage" : actionLabel)}</span>
           </Button>
-          {selectedVideo && (
+          {hasSelection && (
             <Button
               variant="ghost"
-              onClick={handleClearVideo}
+              onClick={handleClear}
               className="app-secondary-action product-clear"
             >
               {t("upload.clearSelection")}

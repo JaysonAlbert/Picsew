@@ -50,8 +50,17 @@ export const isLikelyUserCancellation = (error: unknown) => {
 const stripDataUrlPrefix = (value: string) =>
   value.includes(",") ? value.slice(value.indexOf(",") + 1) : value;
 
-const inferMimeType = (pickedFile: PickedFile) =>
-  pickedFile.mimeType || "video/quicktime";
+const inferMimeType = (pickedFile: PickedFile) => {
+  if (pickedFile.mimeType) {
+    return pickedFile.mimeType;
+  }
+  const extension = pickedFile.name?.split(".").at(-1)?.toLowerCase();
+  if (extension === "png") return "image/png";
+  if (extension === "jpg" || extension === "jpeg") return "image/jpeg";
+  if (extension === "webp") return "image/webp";
+  if (extension === "mp4") return "video/mp4";
+  return "video/quicktime";
+};
 
 const inferLastModified = (pickedFile: PickedFile) =>
   pickedFile.modifiedAt ?? Date.now();
@@ -83,9 +92,13 @@ const fetchPickedBlob = async (pickedFile: PickedFile) => {
 };
 
 const toBrowserFile = async (pickedFile: PickedFile) => {
+  const mimeType = inferMimeType(pickedFile);
   const blob = await fetchPickedBlob(pickedFile);
-  return new File([blob], pickedFile.name || "video.mov", {
-    type: inferMimeType(pickedFile),
+  const defaultName = mimeType.startsWith("image/")
+    ? `screenshot.${mimeType.split("/")[1] || "png"}`
+    : "video.mov";
+  return new File([blob], pickedFile.name || defaultName, {
+    type: mimeType,
     lastModified: inferLastModified(pickedFile),
   });
 };
@@ -106,6 +119,34 @@ const writeImageToTemporaryFile = async (
     path,
     directory: Directory.Temporary,
   });
+};
+
+const NATIVE_MEDIA_LIMIT = 50;
+
+export const pickNativeMedia = async (
+  source: NativeVideoSource,
+  options: { imagesOnly?: boolean; limit?: number } = {},
+): Promise<File[]> => {
+  const limit = options.limit ?? NATIVE_MEDIA_LIMIT;
+  const result =
+    source === "photos"
+      ? options.imagesOnly
+        ? await FilePicker.pickImages({ limit })
+        : await FilePicker.pickMedia({ limit })
+      : await FilePicker.pickFiles({
+          limit,
+          types: options.imagesOnly
+            ? ["image/png", "image/jpeg", "image/webp"]
+            : ["video/*", "image/png", "image/jpeg", "image/webp"],
+        });
+
+  if (!result.files.length) {
+    return [];
+  }
+
+  return Promise.all(
+    result.files.map((pickedFile) => toBrowserFile(pickedFile)),
+  );
 };
 
 export const pickNativeVideo = async (source: NativeVideoSource) => {

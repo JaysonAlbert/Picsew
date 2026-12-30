@@ -55,4 +55,90 @@ describe("VideoUpload", () => {
     expect(markup).toContain("upload.startProcessing");
     expect(markup).toContain("demo.mp4");
   });
+
+  it("renders the ordered screenshot strip, add-more tile, and replace files control for multiple screenshots", () => {
+    const images = [
+      {
+        id: "img-1",
+        file: new File(["a"], "shot-1.png", { type: "image/png" }),
+        previewUrl: "blob:shot-1",
+        width: 1170,
+        height: 2532,
+        status: "ready" as const,
+      },
+      {
+        id: "img-2",
+        file: new File(["b"], "shot-2.png", { type: "image/png" }),
+        previewUrl: "blob:shot-2",
+        width: 1170,
+        height: 2532,
+        status: "ready" as const,
+      },
+    ];
+    const markup = renderToStaticMarkup(
+      <VideoUpload
+        selectedVideo={null}
+        videoPreviewUrl={null}
+        selectedImages={images}
+        onVideoSelect={() => undefined}
+        onImagesSelect={() => undefined}
+        onImagesAdd={() => undefined}
+        onImageRemove={() => undefined}
+        onImagesReorder={() => undefined}
+        onStartProcessing={() => undefined}
+        engineStatus="ready"
+        recordingStatus="ready"
+      />,
+    );
+
+    expect(markup).toContain('data-testid="screenshot-strip"');
+    expect(markup).toContain('data-testid="screenshot-item-0"');
+    expect(markup).toContain('data-testid="screenshot-item-1"');
+    expect(markup).toContain('data-testid="add-more-screenshots"');
+    expect(markup).toContain("upload.screenshots.replaceFiles");
+    expect(markup).toContain("upload.startProcessing");
+  });
+
+  it("flags mismatched screenshot widths and disables Create screenshot", () => {
+    const images = [
+      {
+        id: "img-1",
+        file: new File(["a"], "shot-1.png", { type: "image/png" }),
+        previewUrl: "blob:shot-1",
+        width: 1170,
+        height: 2532,
+        status: "ready" as const,
+      },
+      {
+        id: "img-2",
+        file: new File(["b"], "shot-2.png", { type: "image/png" }),
+        previewUrl: "blob:shot-2",
+        width: 1170,
+        height: 2532,
+        status: "ready" as const,
+      },
+      {
+        id: "img-3",
+        file: new File(["c"], "shot-3.png", { type: "image/png" }),
+        previewUrl: "blob:shot-3",
+        width: 828,
+        height: 1792,
+        status: "ready" as const,
+      },
+    ];
+    const markup = renderToStaticMarkup(
+      <VideoUpload
+        selectedVideo={null}
+        videoPreviewUrl={null}
+        selectedImages={images}
+        onVideoSelect={() => undefined}
+        onStartProcessing={() => undefined}
+        engineStatus="ready"
+        recordingStatus="ready"
+      />,
+    );
+
+    expect(markup).toContain("product-screenshot-item--error");
+    expect(markup).toContain("upload.errors.mismatchedWidths");
+  });
 });

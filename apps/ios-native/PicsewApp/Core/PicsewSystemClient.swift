@@ -3,15 +3,18 @@ import PicsewAlgorithm
 
 public struct PicsewSystemClient: Sendable {
     public var importVideoFile: @Sendable (URL) async throws -> URL
+    public var importImageFiles: @Sendable ([URL]) async throws -> [URL]
     public var saveStitchedImageToPhotos: @Sendable (PicsewStitchedImage) async throws -> Void
     public var prepareShareFile: @Sendable (PicsewStitchedImage) async throws -> URL
 
     public init(
         importVideoFile: @escaping @Sendable (URL) async throws -> URL,
+        importImageFiles: (@Sendable ([URL]) async throws -> [URL])? = nil,
         saveStitchedImageToPhotos: @escaping @Sendable (PicsewStitchedImage) async throws -> Void,
         prepareShareFile: @escaping @Sendable (PicsewStitchedImage) async throws -> URL
     ) {
         self.importVideoFile = importVideoFile
+        self.importImageFiles = importImageFiles ?? { urls in urls }
         self.saveStitchedImageToPhotos = saveStitchedImageToPhotos
         self.prepareShareFile = prepareShareFile
     }
@@ -19,6 +22,9 @@ public struct PicsewSystemClient: Sendable {
     public static let unavailable = PicsewSystemClient(
         importVideoFile: { _ in
             throw PicsewSystemClientError.unavailable("Video import is unavailable in this build.")
+        },
+        importImageFiles: { _ in
+            throw PicsewSystemClientError.unavailable("Image import is unavailable in this build.")
         },
         saveStitchedImageToPhotos: { _ in
             throw PicsewSystemClientError.unavailable("Saving to Photos is unavailable in this build.")

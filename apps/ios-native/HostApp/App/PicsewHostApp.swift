@@ -28,6 +28,9 @@ private enum PicsewHostEnvironment {
             importVideoFile: { sourceURL in
                 try HostFileStore.importVideoFile(from: sourceURL)
             },
+            importImageFiles: { sourceURLs in
+                try HostFileStore.importImageFiles(from: sourceURLs)
+            },
             saveStitchedImageToPhotos: { stitchedImage in
                 try await HostExporter.saveToPhotoLibrary(stitchedImage)
             },
@@ -58,6 +61,30 @@ private enum HostFileStore {
 
         try FileManager.default.copyItem(at: sourceURL, to: destinationURL)
         return destinationURL
+    }
+
+    static func importImageFiles(from sourceURLs: [URL]) throws -> [URL] {
+        let destinationDirectory = try ensureDirectory(named: "ImportedImages")
+        return try sourceURLs.map { sourceURL in
+            let ext = sourceURL.pathExtension.isEmpty ? "png" : sourceURL.pathExtension
+            let destinationURL = destinationDirectory
+                .appendingPathComponent(UUID().uuidString)
+                .appendingPathExtension(ext)
+
+            let didAccess = sourceURL.startAccessingSecurityScopedResource()
+            defer {
+                if didAccess {
+                    sourceURL.stopAccessingSecurityScopedResource()
+                }
+            }
+
+            if FileManager.default.fileExists(atPath: destinationURL.path()) {
+                try? FileManager.default.removeItem(at: destinationURL)
+            }
+
+            try FileManager.default.copyItem(at: sourceURL, to: destinationURL)
+            return destinationURL
+        }
     }
 
     static func ensureDirectory(named component: String) throws -> URL {

@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreGraphics
 import Foundation
+import ImageIO
 
 public enum PicsewMediaImportSource: String, Sendable, CaseIterable {
     case photos
@@ -185,6 +186,10 @@ public enum PicsewMediaError: Error, LocalizedError {
     case invalidImageContext
     case failedToReadFrame(Double)
     case invalidFrameIndex(Int)
+    case tooFewImages
+    case tooManyImages(Int)
+    case unsupportedImage(URL)
+    case mismatchedImageDimensions
 
     public var errorDescription: String? {
         switch self {
@@ -196,11 +201,21 @@ public enum PicsewMediaError: Error, LocalizedError {
             return "Unable to read a frame at \(timestamp) seconds."
         case let .invalidFrameIndex(index):
             return "The requested frame index \(index) is invalid."
+        case .tooFewImages:
+            return "Select at least 2 screenshots to stitch."
+        case let .tooManyImages(limit):
+            return "Up to \(limit) screenshots can be stitched at once."
+        case let .unsupportedImage(url):
+            return "Unable to open screenshot \"\(url.lastPathComponent)\"."
+        case .mismatchedImageDimensions:
+            return "Screenshots must have matching dimensions. Remove or replace mismatched images."
         }
     }
 }
 
 public struct PicsewMediaAnalyzer: Sendable {
+    public static let maxStaticImageCount = 100
+
     public init() {}
 
     public func loadMetadata(
@@ -462,5 +477,130 @@ public struct PicsewMediaAnalyzer: Sendable {
 
         let pixels = Data(bytes: rawData, count: bytesPerRow * height)
         return (width, height, bytesPerRow, pixels)
+    }
+
+    public func loadImageDimensions(from url: URL) throws -> (width: Int, height: Int) {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let pixelWidth = properties[kCGImagePropertyPixelWidth] as? Int,
+              let pixelHeight = properties[kCGImagePropertyPixelHeight] as? Int,
+              pixelWidth > 0,
+              pixelHeight > 0 else {
+            throw PicsewMediaError.unsupportedImage(url)
+        }
+
+        let orientationRaw = (properties[kCGImagePropertyOrientation] as? UInt32) ?? 1
+        let swapsAxes = orientationRaw >= 5 && orientationRaw <= 8
+        return swapsAxes ? (pixelHeight, pixelWidth) : (pixelWidth, pixelHeight)
+    }
+
+    public func loadStaticImagesMetadata(
+        from urls: [URL],
+        request: PicsewFrameExtractionRequest = .referenceBaseline
+    ) throws -> PicsewVideoMetadata {
+        guard urls.count >= 2 else {
+            throw PicsewMediaError.tooFewImages
+        }
+        guard urls.count <= Self.maxStaticImageCount else {
+            throw PicsewMediaError.tooManyImages(Self.maxStaticImageCount)
+        }
+
+        let firstSize = try loadImageDimensions(from: urls[0])
+        for url in urls.dropFirst() {
+            let size = try loadImageDimensions(from: url)
+            guard size.width == firstSize.width && size.height == firstSize.height else {
+                throw PicsewMediaError.mismatchedImageDimensions
+            }
+        }
+
+        return PicsewVideoMetadata(
+            width: firstSize.width,
+            height: firstSize.height,
+            durationSeconds: 0,
+            frameRate: request.frameRate,
+            frameIntervalSeconds: 1 / request.frameRate,
+            targetFrameCount: urls.count
+        )
+    }
+
+    public func extractLowResolutionGrayFrames(
+        fromImageURLs urls: [URL],
+        request: PicsewFrameExtractionRequest = .referenceBaseline
+    ) throws -> PicsewLowResolutionFrameBatch {
+        let metadata = try loadStaticImagesMetadata(from: urls, request: request)
+        let frames = try urls.enumerated().map { index, url in
+            let image = try loadOrientedCGImage(from: url)
+            return try makeLowResolutionGrayFrame(
+                from: image,
+                index: index,
+                timestampSeconds: Double(index),
+                resizeScale: request.resizeScale
+            )
+        }
+        return PicsewLowResolutionFrameBatch(metadata: metadata, frames: frames)
+    }
+
+    public func extractFullResolutionGrayFrames(
+        fromImageURLs urls: [URL],
+        request: PicsewFrameExtractionRequest = .referenceBaseline
+    ) throws -> PicsewFullResolutionKeyframeBatch {
+        let metadata = try loadStaticImagesMetadata(from: urls, request: request)
+        let indices = Array(0..<urls.count)
+        let frames = try urls.enumerated().map { index, url in
+            let image = try loadOrientedCGImage(from: url)
+            return try makeFullResolutionGrayFrame(
+                from: image,
+                index: index,
+                timestampSeconds: Double(index)
+            )
+        }
+        return PicsewFullResolutionKeyframeBatch(
+            metadata: metadata,
+            keyframeIndices: indices,
+            frames: frames
+        )
+    }
+
+    public func extractFullResolutionColorFrames(
+        fromImageURLs urls: [URL],
+        request: PicsewFrameExtractionRequest = .referenceBaseline
+    ) throws -> PicsewFullResolutionColorKeyframeBatch {
+        let metadata = try loadStaticImagesMetadata(from: urls, request: request)
+        let indices = Array(0..<urls.count)
+        let frames = try urls.enumerated().map { index, url in
+            let image = try loadOrientedCGImage(from: url)
+            return try makeFullResolutionColorFrame(
+                from: image,
+                index: index,
+                timestampSeconds: Double(index)
+            )
+        }
+        return PicsewFullResolutionColorKeyframeBatch(
+            metadata: metadata,
+            keyframeIndices: indices,
+            frames: frames
+        )
+    }
+
+    private func loadOrientedCGImage(from url: URL) throws -> CGImage {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else {
+            throw PicsewMediaError.unsupportedImage(url)
+        }
+
+        let dimensions = try loadImageDimensions(from: url)
+        let maxPixelSize = max(dimensions.width, dimensions.height)
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+            kCGImageSourceShouldCacheImmediately: false,
+        ]
+        if let orientedImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
+            return orientedImage
+        }
+        if let fallbackImage = CGImageSourceCreateImageAtIndex(source, 0, nil) {
+            return fallbackImage
+        }
+        throw PicsewMediaError.unsupportedImage(url)
     }
 }
