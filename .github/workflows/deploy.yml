@@ -13,23 +13,23 @@ env:
   VITE_APP_VERSION: ${{ github.sha }}
 
 jobs:
-  deploy:
-    name: Test and Build
+  verify-core:
+    name: Core Checks & Browser-Free Video Gate
     runs-on: ubuntu-24.04
-    
+
     steps:
     - name: Checkout code
       uses: actions/checkout@v4
       with:
         fetch-depth: 0
         filter: blob:none
-      
+
     - name: Setup Node.js
       uses: actions/setup-node@v4
       with:
         node-version: ${{ env.NODE_VERSION }}
         cache: 'npm'
-        
+
     - name: Check change records for the proposed commits
       if: github.event_name == 'pull_request'
       env:
@@ -39,34 +39,173 @@ jobs:
         node --test scripts/agent/check-improvement-log.test.mjs
         npm run log:check -- --base "$BASE_SHA" --head "$HEAD_SHA"
 
+    - name: Ensure FFmpeg is installed
+      run: |
+        if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+        fi
+        ffmpeg -version | head -n 1
+
     - name: Install dependencies
       run: npm ci
 
-    - name: Install Playwright Chromium and WebKit
-      run: npx playwright install --with-deps chromium webkit
-      
     - name: Run type checking
       run: npm run typecheck
-      
+
     - name: Run linting
       run: npm run lint
 
     - name: Run unit tests
       run: npm run test:unit
-      
-    - name: Run E2E tests
-      run: npm run test:e2e
-      
+
+    - name: Check private video fixtures credentials
+      id: private-fixtures-config
+      env:
+        PRIVATE_FIXTURES_DEPLOY_KEY: ${{ secrets.PRIVATE_FIXTURES_DEPLOY_KEY }}
+        PRIVATE_FIXTURES_TOKEN: ${{ secrets.PRIVATE_FIXTURES_TOKEN }}
+      run: |
+        if [ -n "$PRIVATE_FIXTURES_DEPLOY_KEY" ]; then
+          echo "auth_mode=ssh" >> "$GITHUB_OUTPUT"
+          echo "Private video fixtures configured (SSH deploy key)."
+        elif [ -n "$PRIVATE_FIXTURES_TOKEN" ]; then
+          echo "auth_mode=token" >> "$GITHUB_OUTPUT"
+          echo "Private video fixtures configured (read-only token)."
+        else
+          echo "auth_mode=none" >> "$GITHUB_OUTPUT"
+          echo "No private video fixture credentials configured; running public corpus (17 videos)."
+        fi
+
+    - name: Checkout private video fixtures (SSH deploy key)
+      if: steps.private-fixtures-config.outputs.auth_mode == 'ssh'
+      uses: actions/checkout@v4
+      with:
+        repository: ${{ vars.PRIVATE_FIXTURES_REPO || format('{0}/picsew-private-fixtures', github.repository_owner) }}
+        ssh-key: ${{ secrets.PRIVATE_FIXTURES_DEPLOY_KEY }}
+        path: .private-fixtures
+        fetch-depth: 1
+        lfs: true
+        persist-credentials: false
+
+    - name: Checkout private video fixtures (token)
+      if: steps.private-fixtures-config.outputs.auth_mode == 'token'
+      uses: actions/checkout@v4
+      with:
+        repository: ${{ vars.PRIVATE_FIXTURES_REPO || format('{0}/picsew-private-fixtures', github.repository_owner) }}
+        token: ${{ secrets.PRIVATE_FIXTURES_TOKEN }}
+        path: .private-fixtures
+        fetch-depth: 1
+        lfs: true
+        persist-credentials: false
+
+    - name: Stage private video fixtures into workspace
+      if: steps.private-fixtures-config.outputs.auth_mode != 'none'
+      shell: bash
+      run: |
+        set -euo pipefail
+        shopt -s nullglob nocaseglob
+        mkdir -p fixtures/recordings
+        for file in .private-fixtures/demo5.mp4; do
+          cp -f "$file" ./demo5.mp4
+        done
+        if [ -d .private-fixtures/fixtures/recordings ]; then
+          for file in .private-fixtures/fixtures/recordings/*.{mp4,mov,webm,m4v}; do
+            cp -f "$file" "fixtures/recordings/$(basename "$file")"
+          done
+        else
+          for file in .private-fixtures/*.{mp4,mov,webm,m4v}; do
+            base="$(basename "$file")"
+            case "${base,,}" in
+              demo5.mp4) continue ;;
+            esac
+            cp -f "$file" "fixtures/recordings/$base"
+          done
+        fi
+        rm -rf .private-fixtures
+        echo "Staged private video fixtures:"
+        ls -lh demo5.mp4 fixtures/recordings/*.{mp4,mov,webm,m4v} 2>/dev/null || true
+
+    - name: Run browser-free video regression gate
+      env:
+        PICSEW_REQUIRE_PRIVATE_VIDEOS: ${{ steps.private-fixtures-config.outputs.auth_mode != 'none' && '1' || '0' }}
+      run: npm run test:video:gate
+
+    - name: Clean up private video fixtures
+      if: always() && steps.private-fixtures-config.outputs.auth_mode != 'none'
+      shell: bash
+      run: |
+        set -euo pipefail
+        shopt -s nullglob nocaseglob
+        rm -rf .private-fixtures demo5.mp4
+        rm -f fixtures/recordings/*.{mp4,mov,webm,m4v}
+
+  verify-browsers:
+    name: Browser E2E (${{ matrix.project }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - project: chromium
+            install: chromium
+          - project: firefox
+            install: firefox
+          - project: mobile-webkit
+            install: webkit
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+        filter: blob:none
+
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ env.NODE_VERSION }}
+        cache: 'npm'
+
+    - name: Install dependencies
+      run: npm ci
+
+    - name: Install Playwright browser (${{ matrix.install }})
+      run: npx playwright install --with-deps ${{ matrix.install }}
+
+    - name: Run browser E2E tests (${{ matrix.project }})
+      run: npx playwright test --project=${{ matrix.project }} --grep-invert "\[video\]"
+
     - name: Retain failed synthetic image evidence
       if: failure()
       uses: actions/upload-artifact@v4
       with:
-        name: synthetic-stitching-failure
+        name: synthetic-stitching-failure-${{ matrix.project }}
         path: |
           test-results/floating-overlay-*/stitched.png
           test-results/floating-overlay-*/diagnostics.json
         retention-days: 7
         if-no-files-found: ignore
+
+  deploy:
+    name: Build and Deploy
+    needs: [verify-core, verify-browsers]
+    runs-on: ubuntu-24.04
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+        filter: blob:none
+
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ env.NODE_VERSION }}
+        cache: 'npm'
+
+    - name: Install dependencies
+      run: npm ci
 
     - name: Build application
       run: npm run build

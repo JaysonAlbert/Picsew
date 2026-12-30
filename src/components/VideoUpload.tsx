@@ -2,6 +2,7 @@ import type {
   TaskErrorCode,
   VideoSelectionSource,
 } from "../lib/analytics-events";
+import type { ProcessingFailureReason } from "../lib/picsew-utils";
 import { useEffect, useRef, useState, type Ref } from "react";
 import {
   Check,
@@ -33,6 +34,7 @@ interface VideoUploadProps {
   recordingStatus: "checking" | "ready" | "unreadable";
   generationFailed?: boolean;
   failureCode?: TaskErrorCode | null;
+  generationFailureReason?: ProcessingFailureReason | null;
   onOpenFeedback?: () => void;
   videoPickerRef?: Ref<HTMLButtonElement>;
   onReload?: () => void;
@@ -108,6 +110,7 @@ export function VideoUpload({
   recordingStatus,
   generationFailed = false,
   failureCode = null,
+  generationFailureReason = null,
   onOpenFeedback,
   videoPickerRef,
   onReload,
@@ -180,7 +183,9 @@ export function VideoUpload({
       : recordingUnreadable
         ? "upload.errors.recording"
         : hasGenerationFailure
-          ? getGenerationErrorKey(failureCode)
+          ? generationFailureReason && generationFailureReason !== "unknown"
+            ? `upload.errors.reasons.${generationFailureReason}`
+            : getGenerationErrorKey(failureCode)
           : null;
   const showFeedbackLink =
     Boolean(onOpenFeedback) &&

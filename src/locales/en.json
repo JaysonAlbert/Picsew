@@ -170,7 +170,15 @@
       "emptyOutput": "No scrolling movement was detected. Make sure the recording scrolls steadily, then try again.",
       "resourcesUnavailable": "Video processing resources weren’t ready. Reload the page or choose the recording again.",
       "processingFailed": "Couldn’t stitch this recording. Try again, or use a shorter, smoother scroll recording.",
-      "reportIssue": "Report issue"
+      "reportIssue": "Report issue",
+      "reasons": {
+        "no_scrolling_area": "No clear scrolling content was found. Record while scrolling smoothly through the page.",
+        "unverified_overlap": "Scrolling moved too quickly or jumped without overlap. Try scrolling more slowly and record again.",
+        "ambiguous_periodic_content": "Repeating content couldn’t be aligned safely. Include more unique context or split into shorter clips.",
+        "conflicting_trajectory": "Movement across frames was inconsistent. Record a steady scroll in one direction.",
+        "seam_verification_failed": "A seam couldn’t be verified at full resolution. Try scrolling more slowly and record again.",
+        "output_too_large": "This screenshot exceeds browser size limits. Split the recording into shorter clips."
+      }
     },
     "loadingResources": "Preparing…",
     "instructions": {

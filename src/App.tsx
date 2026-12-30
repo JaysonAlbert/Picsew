@@ -42,6 +42,7 @@ import {
   saveImageToPhotos,
   shareGeneratedImage,
 } from "./lib/native-media";
+import type { ProcessingFailureReason } from "./lib/picsew-utils";
 
 type AppStep = "upload" | "processing" | "preview";
 type AppView = "main" | "feedback";
@@ -52,6 +53,23 @@ type VideoMetadata = {
 };
 
 const ONBOARDING_STORAGE_KEY = "picsew:onboarding-seen:v1";
+
+async function exportCanvasToImageUrl(
+  canvas: HTMLCanvasElement,
+): Promise<{ url: string; objectUrl: string | null } | null> {
+  if (!canvas.width || !canvas.height) return null;
+  if (typeof canvas.toBlob === "function") {
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, "image/png"),
+    );
+    if (!blob) return null;
+    const objectUrl = URL.createObjectURL(blob);
+    return { url: objectUrl, objectUrl };
+  }
+  const dataUrl = canvas.toDataURL("image/png");
+  if (!dataUrl || dataUrl === "data:,") return null;
+  return { url: dataUrl, objectUrl: null };
+}
 
 export default function App() {
   const { t } = useTranslation();
@@ -80,6 +98,8 @@ export default function App() {
   const [lastFailureCode, setLastFailureCode] = useState<TaskErrorCode | null>(
     null,
   );
+  const [processingFailureReason, setProcessingFailureReason] =
+    useState<ProcessingFailureReason | null>(null);
   const [isPickingNativeVideo, setIsPickingNativeVideo] = useState(false);
   const [isUtilityMenuOpen, setIsUtilityMenuOpen] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(false);
@@ -92,6 +112,27 @@ export default function App() {
   const processingRef = useRef(false);
   const abortControllerRef = useRef<AbortController | null>(null);
   const exportingRef = useRef(false);
+  const generatedObjectUrlRef = useRef<string | null>(null);
+
+  const replaceGeneratedImage = (
+    url: string | null,
+    objectUrl: string | null = null,
+  ) => {
+    if (generatedObjectUrlRef.current) {
+      URL.revokeObjectURL(generatedObjectUrlRef.current);
+    }
+    generatedObjectUrlRef.current = objectUrl;
+    setGeneratedImage(url);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (generatedObjectUrlRef.current) {
+        URL.revokeObjectURL(generatedObjectUrlRef.current);
+        generatedObjectUrlRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -240,6 +281,7 @@ export default function App() {
     setVideoPreviewUrl(null);
     setLastProcessingError(null);
     setLastFailureCode(null);
+    setProcessingFailureReason(null);
     setProcessingLogs([]);
     setSelection(file ? { file, source } : null);
   };
@@ -254,6 +296,7 @@ export default function App() {
     setProcessProgress(0);
     setLastProcessingError(null);
     setLastFailureCode(null);
+    setProcessingFailureReason(null);
     setCurrentStep("upload");
   };
 
@@ -295,8 +338,10 @@ export default function App() {
     setProcessingLogs([]);
     setLastProcessingError(null);
     setLastFailureCode(null);
+    setProcessingFailureReason(null);
 
     let failureCode: TaskErrorCode = "processing_failed";
+    let reportedReason: ProcessingFailureReason | null = null;
     try {
       if (!video || !canvas) {
         failureCode = "resources_unavailable";
@@ -326,6 +371,9 @@ export default function App() {
           new URLSearchParams(window.location.search).get("algorithm") === "v2"
           ? "v2"
           : "v1",
+        (reason) => {
+          reportedReason = reason;
+        },
         controller.signal,
       );
       if (controller.signal.aborted || result === "cancelled") {
@@ -335,8 +383,10 @@ export default function App() {
         failureCode = result;
         throw new Error("Screenshot generation did not complete.");
       }
-      const imageUrl = canvas.toDataURL("image/png");
-      if (imageUrl === "data:," || !canvas.width || !canvas.height) {
+      const exported = await exportCanvasToImageUrl(canvas);
+      canvas.width = 0;
+      canvas.height = 0;
+      if (!exported) {
         failureCode = "empty_output";
         throw new Error("No screenshot was generated.");
       }
@@ -344,7 +394,7 @@ export default function App() {
         return;
       }
       task?.generated();
-      setGeneratedImage(imageUrl);
+      replaceGeneratedImage(exported.url, exported.objectUrl);
       setCurrentStep("preview");
     } catch (error) {
       if (
@@ -353,6 +403,7 @@ export default function App() {
       ) {
         return;
       }
+      setProcessingFailureReason(reportedReason);
       setLastProcessingError(
         error instanceof Error ? error.message : String(error),
       );
@@ -379,12 +430,13 @@ export default function App() {
     setSelection(null);
     setVideoPreviewUrl(null);
     setProcessProgress(0);
-    setGeneratedImage(null);
+    replaceGeneratedImage(null, null);
     setRecordingStatus("checking");
     setVideoMetadata({});
     setProcessingLogs([]);
     setLastProcessingError(null);
     setLastFailureCode(null);
+    setProcessingFailureReason(null);
     if (videoRef.current) {
       videoRef.current.src = "";
     }
@@ -613,6 +665,7 @@ export default function App() {
                 recordingStatus={recordingStatus}
                 generationFailed={lastProcessingError !== null}
                 failureCode={lastFailureCode}
+                generationFailureReason={processingFailureReason}
                 onOpenFeedback={handleOpenFeedbackPage}
                 videoPickerRef={videoPickerRef}
                 onReload={() => window.location.reload()}

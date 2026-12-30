@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  checkCanvasLimits,
   getErrorMessage,
   getFullResDecodeScale,
   scaleRect,
@@ -72,5 +73,25 @@ describe("getErrorMessage", () => {
   it("stringifies unknown values", () => {
     expect(getErrorMessage(null)).toBe("null");
     expect(getErrorMessage(undefined)).toBe("undefined");
+  });
+});
+
+describe("checkCanvasLimits", () => {
+  it("rejects non-positive and non-finite dimensions", () => {
+    expect(checkCanvasLimits(0, 100, false)).toBe(false);
+    expect(checkCanvasLimits(100, -1, false)).toBe(false);
+    expect(checkCanvasLimits(Number.NaN, 100, false)).toBe(false);
+    expect(checkCanvasLimits(100, Number.POSITIVE_INFINITY, false)).toBe(false);
+  });
+
+  it("allows demo4 dimensions and enforces 32767 edge limit on desktop", () => {
+    expect(checkCanvasLimits(1206, 30_707, false)).toBe(true);
+    expect(checkCanvasLimits(1206, 32_767, false)).toBe(true);
+    expect(checkCanvasLimits(1206, 32_768, false)).toBe(false);
+  });
+
+  it("enforces the 16M pixel area cap on iOS", () => {
+    expect(checkCanvasLimits(1206, 13_266, true)).toBe(true);
+    expect(checkCanvasLimits(1206, 13_268, true)).toBe(false);
   });
 });

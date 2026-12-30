@@ -686,7 +686,7 @@ test("upload rejection alerts, empty-MIME video acceptance, processing cancel, a
     return route.fulfill({
       contentType: "application/javascript",
       body: `let runs = 0;
-      export async function processVideo(video, log, canvas, progress, algorithm, signal) {
+      export async function processVideo(video, log, canvas, progress, algorithm, onFailureReason, signal) {
         runs += 1;
         progress(35);
         if (runs === 1) {

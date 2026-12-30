@@ -53,6 +53,7 @@ describe("processing result contract", () => {
       {} as HTMLCanvasElement,
       updateProgress,
       "v1",
+      undefined,
       controller.signal,
     );
     expect(result).toBe("cancelled");
@@ -73,6 +74,7 @@ describe("processing result contract", () => {
       {} as HTMLCanvasElement,
       updateProgress,
       "v1",
+      undefined,
       controller.signal,
     );
     expect(result).toBe("cancelled");
