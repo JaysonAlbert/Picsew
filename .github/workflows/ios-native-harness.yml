@@ -27,6 +27,9 @@ on:
       - "scripts/ios-native/**"
       - ".github/workflows/ios-native-harness.yml"
 
+permissions:
+  contents: read
+
 env:
   NODE_VERSION: "20"
 

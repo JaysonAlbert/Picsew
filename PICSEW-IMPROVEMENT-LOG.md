@@ -157,3 +157,36 @@
 
 - 实际改动 — 合并 `origin/main`（`8a70c11`，含 `docs/features/web-defer-opencv-loading.md` 与 `src/components/VideoUpload.tsx`），解决 `PICSEW-IMPROVEMENT-LOG.md` 与 `src/components/VideoUpload.test.tsx` 的合并冲突，在 `src/App.tsx` 的 `handleImagesSelect` 和 `handleImagesAdd` 中补充调用 `ensureOpenCVLoaded()`，并将 `e2e/web-ui.spec.ts` 新增延迟加载用例的按钮断言更新为 `Choose files`。
 - 结果与证据 — `npm run check`（0 错误，7 条原有警告）、`npm run test:unit`（20 个测试文件 120/120 项通过）、`npm run build`、`PICSEW_VIDEO_E2E=1 npx playwright test --grep-invert "\[video\]"`（43/43 项通过，含首屏零 OpenCV 请求与静态截图拼接用例）及 `node --test scripts/agent/check-improvement-log.test.mjs`（3/3）均通过。当前 Linux 沙箱未安装 `ffmpeg`/`ffprobe` 与 `swift`/`xcodebuild`，`npm run test:video:gate`、多浏览器矩阵与 Native iOS Swift 测试由 GitHub Actions CI 验证。
+
+## 2026-12-29 · ios-media-decode-01 · 改动前
+
+- 问题与原因 — `ios-media-decode`。原生 iOS 视频导入在帧提取阶段卡顿：`PicsewMediaAnalyzer` 在 Swift 并发协作线程上直接执行同步零容差 `AVAssetImageGenerator.copyCGImage` 循环，低分辨率提取未设置 `maximumSize` 而先按原分辨率解码最多 480 帧再 CPU 缩放，且 `PicsewNativeAppPipeline.run` 重复加载元数据并对 `filtered.cleanIndices` 分别解码灰度与彩色两遍。拟改为低分辨率单遍 `AVAssetReader` 顺序解码并应用 `preferredTransform`，所有同步解码移至专用后台队列并支持任务取消，全分辨率关键帧合并为单遍解码在内存同时产出彩色与灰度帧。设计见 [native-media-sequential-decode.md](docs/features/native-media-sequential-decode.md)。
+- 预期 — 低分辨率提取单遍顺序解码无随机寻帧；全分辨率关键帧每个索引仅解码一次；不阻塞 Swift 协作线程池且取消能及时中断；保持现有输出尺寸、像素方向、`PicsewAppPipelineStage.allCases` 进度顺序和公共接口兼容，不改动 `PicsewAlgorithm`。
+- 环境 — 基线提交 `977a462`（`main`），目标平台 iOS 18 / macOS 15（Swift 6.0）。当前沙盒为 Linux x86_64，本地运行日志与账本校验脚本，原生 Swift 包测试与 Xcode 模拟器构建由 GitHub Actions `macos-latest` 的 `ios-native-harness.yml` 执行验证。
+
+## 2026-12-29 · ios-media-decode-01 · 评估后
+
+- 实际改动 — 基于 `977a462`。新增设计文档 `docs/features/native-media-sequential-decode.md`。`apps/ios-native/Packages/PicsewMedia/Sources/PicsewMedia/PicsewMedia.swift` 将 `extractLowResolutionGrayFrames` 改为单遍顺序 `AVAssetReader` + `AVAssetReaderTrackOutput`（`32BGRA`）按 `frameIntervalSeconds` 采样并用归一化 `preferredTransform` CTM 直接缩放绘制灰度图；引入专用后台 `DispatchQueue` 与 `withTaskCancellationHandler` 取消标志桥接所有同步解码；新增 `PicsewFullResolutionCombinedKeyframeBatch` 与 `extractFullResolutionKeyframes` 单遍解码同时派生彩色和灰度帧，并保留旧公共方法委托至非阻塞实现。`apps/ios-native/Packages/PicsewAppCore/Sources/PicsewAppCore/PicsewAppCore.swift` 复用已加载元数据并调用合并关键帧接口，保持原阶段发射顺序。`apps/ios-native/Packages/PicsewMedia/Tests/PicsewMediaTests/PicsewMediaTests.swift` 新增合并关键帧单次解码、90° 旋转视频方向、任务取消及基线与优化提取耗时对比测试。`apps/ios-native/Packages/PicsewAppCore/Tests/PicsewAppCoreTests/PicsewAppCoreTests.swift` 新增管线关键帧单次解码断言测试。
+- 结果与证据 — 本地 Linux 沙盒通过 `node --test scripts/agent/check-improvement-log.test.mjs`、`npm run log:check -- --staged`、`node scripts/agent/check-ios-ledger.mjs` 和 `node --test scripts/agent/check-ios-ledger.test.mjs`。由于 Linux 沙盒缺少 Swift/Xcode/AVFoundation，`swift test`（`PicsewMedia`、`PicsewAlgorithm`、`PicsewAppCore`、`PicsewApp`）与 `xcodebuild` 模拟器构建未在本地执行，需通过 PR 的 `ios-native-harness.yml`（`macos-latest`）及真机实录复测验证最终吞吐与视觉一致性。
+
+## 2026-12-29 · ci-workflow-permissions-01 · 改动前
+
+- 问题与原因 — `ci-workflow-permissions`。`.github/workflows/deploy.yml` 与 `.github/workflows/ios-native-harness.yml` 均未声明 `permissions`，导致作业默认继承仓库级的 `GITHUB_TOKEN` 权限而非最小权限（CWE-250）。拟在两个工作流顶层显式声明 `permissions: { contents: read }`，避免后续新增作业意外继承写权限，同时不改变现有构建、测试、产物上传、SSH/SCP 部署及 iOS harness 流程。
+- 预期 — `.github/workflows/` 下全部工作流顶层仅授予 `contents: read`，不包含任何写权限；YAML 语法校验、`npm run log:check` 与 GitHub Actions 中的 `pull_request`/`push` 流水线均保持通过。
+- 环境 — 基线 `977a462`，本地沙箱静态 YAML/权限校验与 `scripts/agent/check-improvement-log.test.mjs`；运行时 `GITHUB_TOKEN` 权限生效需由 GitHub Actions CI 验证。
+
+## 2026-12-29 · ci-workflow-permissions-01 · 评估后
+
+- 实际改动 — 基于 `977a462`，为 `.github/workflows/deploy.yml` 和 `.github/workflows/ios-native-harness.yml` 在顶层 `on:` 与 `env:` 之间添加 `permissions:`（仅 `contents: read`），保留原有触发条件、步骤与部署逻辑不变。
+- 结果与证据 — Ruby `YAML.safe_load` 静态校验通过，确认 `.github/workflows/` 下两个文件顶层均为 `{"contents"=>"read"}` 且无作业级写权限；`node --test scripts/agent/check-improvement-log.test.mjs` 3/3 通过，`npm run log:check -- --staged` 与 `npm run log:check -- --base origin/main --head HEAD` 验证通过。沙箱无法本地执行 GitHub Actions 令牌签发与远端 SSH 部署，剩余验证依赖 PR 与主分支 CI 运行。
+
+## 2026-12-30 · static-screenshot-stitching-05 · 改动前
+
+- 问题与原因 — `static-screenshot-stitching`。PR #85 的基线分支 `origin/main` 新增合入 #68（`cc44e8a`，原生 iOS `AVAssetReader` 顺序解码与单遍全分辨率关键帧提取）与 #66（`4c9831d`，为 GitHub Actions 工作流显式声明只读 `permissions`），导致与特性分支在 `PICSEW-IMPROVEMENT-LOG.md`、`apps/ios-native/Packages/PicsewMedia/Sources/PicsewMedia/PicsewMedia.swift` 和 `apps/ios-native/Packages/PicsewAppCore/Tests/PicsewAppCoreTests/PicsewAppCoreTests.swift` 发生合并冲突；同时 `origin/main` 将 `PicsewMediaAnalyzer` 的帧转换辅助方法改为 `private static func` 并移除了原 `makeGrayFrame`，需补充静态 `makeLowResolutionGrayFrame` 并在静态截图提取方法中以 `Self.` 调用。
+- 预期 — 合并 `origin/main`（`4c9831d`）并解决冲突后，保留 `origin/main` 的顺序解码优化、单遍关键帧提取与工作流最小权限配置，同时保持 Web 与 Native iOS 静态截图拼接功能完整；`npm run check`、`npm run test:unit`、`npm run build`、`npm run ios:harness:check`、YAML 校验、日志校验脚本与非视频 Playwright E2E 全部通过。
+- 环境 — 基于 `f916e6b` 合并 `origin/main`（`4c9831d`），Linux 沙箱 Node 22 + Vitest + Playwright Chrome + Ruby YAML 校验；无头 FFmpeg 视频门禁、多浏览器矩阵与原生 iOS Swift/Xcode 编译测试由 GitHub Actions CI 执行。
+
+## 2026-12-30 · static-screenshot-stitching-05 · 评估后
+
+- 实际改动 — 合并 `origin/main`（`4c9831d`，引入 `.github/workflows/deploy.yml`、`.github/workflows/ios-native-harness.yml`、`docs/features/native-media-sequential-decode.md`、`apps/ios-native/Packages/PicsewAppCore/Sources/PicsewAppCore/PicsewAppCore.swift` 与 `apps/ios-native/Packages/PicsewMedia/Tests/PicsewMediaTests/PicsewMediaTests.swift` 的变更），解决 `PICSEW-IMPROVEMENT-LOG.md`、`apps/ios-native/Packages/PicsewMedia/Sources/PicsewMedia/PicsewMedia.swift` 与 `apps/ios-native/Packages/PicsewAppCore/Tests/PicsewAppCoreTests/PicsewAppCoreTests.swift` 的合并冲突；在 `apps/ios-native/Packages/PicsewMedia/Sources/PicsewMedia/PicsewMedia.swift` 中保留 `maxStaticImageCount` 与 `origin/main` 的 `decodeQueue`/`onFullResolutionKeyframeDecode` 初始化器，新增 `private static func makeLowResolutionGrayFrame`，并将静态截图提取方法对帧转换辅助方法的调用更新为 `Self.makeLowResolutionGrayFrame`、`Self.makeFullResolutionGrayFrame` 与 `Self.makeFullResolutionColorFrame`。
+- 结果与证据 — `npm run check`（0 错误，7 条原有警告）、`npm run test:unit`（20 个测试文件 120/120 项通过）、`npm run build`、`npm run ios:harness:check`、`node --test scripts/agent/check-improvement-log.test.mjs`（3/3）、`node --test scripts/agent/check-ios-ledger.test.mjs`（2/2）、Ruby `YAML.safe_load` 工作流权限校验（两个工作流顶层均为 `{"contents"=>"read"}`）以及非视频 Playwright E2E（42/43 首次通过，`v2 fixed control` 偶发超时复跑 5.3s 通过）均通过。当前 Linux 沙箱未安装 `ffmpeg`/`ffprobe` 与 `swift`/`xcodebuild`，`npm run test:video:gate`、多浏览器矩阵与 Native iOS Swift/Xcode 编译测试由 GitHub Actions CI 验证。

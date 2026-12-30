@@ -1,5 +1,7 @@
 import AVFoundation
 import CoreGraphics
+import CoreMedia
+import CoreVideo
 import Foundation
 import ImageIO
 
@@ -181,6 +183,41 @@ public struct PicsewFullResolutionColorKeyframeBatch: Sendable, Equatable {
     }
 }
 
+public struct PicsewFullResolutionCombinedKeyframeBatch: Sendable, Equatable {
+    public let metadata: PicsewVideoMetadata
+    public let keyframeIndices: [Int]
+    public let grayFrames: [PicsewFullResolutionGrayFrame]
+    public let colorFrames: [PicsewFullResolutionColorFrame]
+
+    public var grayBatch: PicsewFullResolutionKeyframeBatch {
+        PicsewFullResolutionKeyframeBatch(
+            metadata: metadata,
+            keyframeIndices: keyframeIndices,
+            frames: grayFrames
+        )
+    }
+
+    public var colorBatch: PicsewFullResolutionColorKeyframeBatch {
+        PicsewFullResolutionColorKeyframeBatch(
+            metadata: metadata,
+            keyframeIndices: keyframeIndices,
+            frames: colorFrames
+        )
+    }
+
+    public init(
+        metadata: PicsewVideoMetadata,
+        keyframeIndices: [Int],
+        grayFrames: [PicsewFullResolutionGrayFrame],
+        colorFrames: [PicsewFullResolutionColorFrame]
+    ) {
+        self.metadata = metadata
+        self.keyframeIndices = keyframeIndices
+        self.grayFrames = grayFrames
+        self.colorFrames = colorFrames
+    }
+}
+
 public enum PicsewMediaError: Error, LocalizedError {
     case missingVideoTrack
     case invalidImageContext
@@ -216,7 +253,20 @@ public enum PicsewMediaError: Error, LocalizedError {
 public struct PicsewMediaAnalyzer: Sendable {
     public static let maxStaticImageCount = 100
 
-    public init() {}
+    private static let decodeQueue = DispatchQueue(
+        label: "com.picsew.media.decode",
+        qos: .userInitiated
+    )
+
+    private let onFullResolutionKeyframeDecode: (@Sendable (Int) -> Void)?
+
+    public init() {
+        self.onFullResolutionKeyframeDecode = nil
+    }
+
+    public init(onFullResolutionKeyframeDecode: (@Sendable (Int) -> Void)?) {
+        self.onFullResolutionKeyframeDecode = onFullResolutionKeyframeDecode
+    }
 
     public func loadMetadata(
         from url: URL,
@@ -252,29 +302,254 @@ public struct PicsewMediaAnalyzer: Sendable {
         request: PicsewFrameExtractionRequest = .referenceBaseline
     ) async throws -> PicsewLowResolutionFrameBatch {
         let metadata = try await loadMetadata(from: url, request: request)
-        let asset = AVURLAsset(url: url)
-        let imageGenerator = AVAssetImageGenerator(asset: asset)
-        imageGenerator.appliesPreferredTrackTransform = true
-        imageGenerator.requestedTimeToleranceBefore = .zero
-        imageGenerator.requestedTimeToleranceAfter = .zero
+        return try await extractLowResolutionGrayFrames(
+            from: url,
+            metadata: metadata,
+            request: request
+        )
+    }
+
+    public func extractLowResolutionGrayFrames(
+        from url: URL,
+        metadata: PicsewVideoMetadata,
+        request: PicsewFrameExtractionRequest = .referenceBaseline
+    ) async throws -> PicsewLowResolutionFrameBatch {
+        try Task.checkCancellation()
 
         let extractionCount = request.frameLimit.map {
             min($0, metadata.targetFrameCount)
         } ?? metadata.targetFrameCount
 
-        let frames = try (0..<extractionCount).map { index in
-            let timestampSeconds = Double(index) * metadata.frameIntervalSeconds
-            let time = CMTime(seconds: timestampSeconds, preferredTimescale: 600)
-            let cgImage = try imageGenerator.copyCGImage(at: time, actualTime: nil)
-            return try makeGrayFrame(
-                from: cgImage,
-                index: index,
-                timestampSeconds: timestampSeconds,
-                resizeScale: request.resizeScale
+        guard extractionCount > 0 else {
+            return PicsewLowResolutionFrameBatch(metadata: metadata, frames: [])
+        }
+
+        let asset = AVURLAsset(url: url)
+        let videoTrack = try await loadVideoTrack(from: asset)
+        let preferredTransform = try await videoTrack.load(.preferredTransform)
+        let input = SendableVideoReaderInput(
+            asset: asset,
+            videoTrack: videoTrack,
+            preferredTransform: preferredTransform
+        )
+
+        let frames = try await Self.runOnDecodeQueue { isCancelled in
+            let assetReader = try AVAssetReader(asset: input.asset)
+            let outputSettings: [String: Any] = [
+                kCVPixelBufferPixelFormatTypeKey as String: Int(kCVPixelFormatType_32BGRA)
+            ]
+            let trackOutput = AVAssetReaderTrackOutput(
+                track: input.videoTrack,
+                outputSettings: outputSettings
             )
+            trackOutput.alwaysCopiesSampleData = false
+
+            guard assetReader.canAdd(trackOutput) else {
+                throw PicsewMediaError.failedToReadFrame(0)
+            }
+            assetReader.add(trackOutput)
+
+            guard assetReader.startReading() else {
+                throw assetReader.error ?? PicsewMediaError.failedToReadFrame(0)
+            }
+            defer {
+                if assetReader.status == .reading {
+                    assetReader.cancelReading()
+                }
+            }
+
+            let timestampEpsilon = 0.0005
+            var extractedFrames = [PicsewLowResolutionGrayFrame]()
+            extractedFrames.reserveCapacity(extractionCount)
+
+            var nextTargetIndex = 0
+            var previousSampleBuffer: CMSampleBuffer?
+            var previousRaster: (width: Int, height: Int, pixels: Data)?
+
+            func emitPrevious(for index: Int) throws {
+                let timestampSeconds = Double(index) * metadata.frameIntervalSeconds
+                let raster: (width: Int, height: Int, pixels: Data)
+                if let cached = previousRaster {
+                    raster = cached
+                } else {
+                    guard
+                        let sampleBuffer = previousSampleBuffer,
+                        let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer)
+                    else {
+                        throw PicsewMediaError.failedToReadFrame(timestampSeconds)
+                    }
+                    let computed = try Self.makeGrayRaster(
+                        from: pixelBuffer,
+                        preferredTransform: input.preferredTransform,
+                        timestampSeconds: timestampSeconds,
+                        resizeScale: request.resizeScale
+                    )
+                    previousRaster = computed
+                    raster = computed
+                }
+
+                extractedFrames.append(
+                    PicsewLowResolutionGrayFrame(
+                        index: index,
+                        timestampSeconds: timestampSeconds,
+                        width: raster.width,
+                        height: raster.height,
+                        pixels: raster.pixels
+                    )
+                )
+            }
+
+            while nextTargetIndex < extractionCount {
+                if isCancelled() {
+                    assetReader.cancelReading()
+                    throw CancellationError()
+                }
+
+                guard let sampleBuffer = trackOutput.copyNextSampleBuffer() else {
+                    break
+                }
+
+                guard CMSampleBufferGetImageBuffer(sampleBuffer) != nil else {
+                    continue
+                }
+
+                let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+                guard pts.isValid, pts.isNumeric else {
+                    continue
+                }
+                let ptsSeconds = CMTimeGetSeconds(pts)
+
+                if previousSampleBuffer == nil {
+                    previousSampleBuffer = sampleBuffer
+                    previousRaster = nil
+                    continue
+                }
+
+                while nextTargetIndex < extractionCount {
+                    if isCancelled() {
+                        assetReader.cancelReading()
+                        throw CancellationError()
+                    }
+                    let targetTimestamp = Double(nextTargetIndex) * metadata.frameIntervalSeconds
+                    if ptsSeconds > targetTimestamp + timestampEpsilon {
+                        try emitPrevious(for: nextTargetIndex)
+                        nextTargetIndex += 1
+                    } else {
+                        break
+                    }
+                }
+
+                previousSampleBuffer = sampleBuffer
+                previousRaster = nil
+            }
+
+            if isCancelled() {
+                assetReader.cancelReading()
+                throw CancellationError()
+            }
+
+            if assetReader.status == .failed {
+                let failedTimestamp = Double(nextTargetIndex) * metadata.frameIntervalSeconds
+                throw assetReader.error ?? PicsewMediaError.failedToReadFrame(failedTimestamp)
+            }
+
+            while nextTargetIndex < extractionCount {
+                if isCancelled() {
+                    throw CancellationError()
+                }
+                try emitPrevious(for: nextTargetIndex)
+                nextTargetIndex += 1
+            }
+
+            return extractedFrames
         }
 
         return PicsewLowResolutionFrameBatch(metadata: metadata, frames: frames)
+    }
+
+    public func extractFullResolutionKeyframes(
+        from url: URL,
+        keyframeIndices: [Int],
+        metadata: PicsewVideoMetadata? = nil,
+        request: PicsewFrameExtractionRequest = .referenceBaseline
+    ) async throws -> PicsewFullResolutionCombinedKeyframeBatch {
+        try Task.checkCancellation()
+
+        for frameIndex in keyframeIndices where frameIndex < 0 {
+            throw PicsewMediaError.invalidFrameIndex(frameIndex)
+        }
+
+        let resolvedMetadata: PicsewVideoMetadata
+        if let metadata {
+            resolvedMetadata = metadata
+        } else {
+            resolvedMetadata = try await loadMetadata(from: url, request: request)
+        }
+
+        guard !keyframeIndices.isEmpty else {
+            return PicsewFullResolutionCombinedKeyframeBatch(
+                metadata: resolvedMetadata,
+                keyframeIndices: keyframeIndices,
+                grayFrames: [],
+                colorFrames: []
+            )
+        }
+
+        let onDecode = onFullResolutionKeyframeDecode
+        return try await Self.runOnDecodeQueue { isCancelled in
+            let asset = AVURLAsset(url: url)
+            let imageGenerator = AVAssetImageGenerator(asset: asset)
+            imageGenerator.appliesPreferredTrackTransform = true
+            imageGenerator.requestedTimeToleranceBefore = .zero
+            imageGenerator.requestedTimeToleranceAfter = .zero
+
+            var grayResults = [PicsewFullResolutionGrayFrame]()
+            var colorResults = [PicsewFullResolutionColorFrame]()
+            grayResults.reserveCapacity(keyframeIndices.count)
+            colorResults.reserveCapacity(keyframeIndices.count)
+
+            var cachedByIndex = [Int: (PicsewFullResolutionGrayFrame, PicsewFullResolutionColorFrame)]()
+
+            for frameIndex in keyframeIndices {
+                if isCancelled() {
+                    imageGenerator.cancelAllCGImageGeneration()
+                    throw CancellationError()
+                }
+
+                if let cached = cachedByIndex[frameIndex] {
+                    grayResults.append(cached.0)
+                    colorResults.append(cached.1)
+                    continue
+                }
+
+                let timestampSeconds = Double(frameIndex) * resolvedMetadata.frameIntervalSeconds
+                let time = CMTime(seconds: timestampSeconds, preferredTimescale: 600)
+                let cgImage = try imageGenerator.copyCGImage(at: time, actualTime: nil)
+                onDecode?(frameIndex)
+
+                let colorFrame = try Self.makeFullResolutionColorFrame(
+                    from: cgImage,
+                    index: frameIndex,
+                    timestampSeconds: timestampSeconds
+                )
+                let grayFrame = try Self.makeFullResolutionGrayFrame(
+                    from: cgImage,
+                    index: frameIndex,
+                    timestampSeconds: timestampSeconds
+                )
+
+                cachedByIndex[frameIndex] = (grayFrame, colorFrame)
+                grayResults.append(grayFrame)
+                colorResults.append(colorFrame)
+            }
+
+            return PicsewFullResolutionCombinedKeyframeBatch(
+                metadata: resolvedMetadata,
+                keyframeIndices: keyframeIndices,
+                grayFrames: grayResults,
+                colorFrames: colorResults
+            )
+        }
     }
 
     public func extractFullResolutionGrayKeyframes(
@@ -282,26 +557,52 @@ public struct PicsewMediaAnalyzer: Sendable {
         keyframeIndices: [Int],
         request: PicsewFrameExtractionRequest = .referenceBaseline
     ) async throws -> PicsewFullResolutionKeyframeBatch {
-        let metadata = try await loadMetadata(from: url, request: request)
-        let asset = AVURLAsset(url: url)
-        let imageGenerator = AVAssetImageGenerator(asset: asset)
-        imageGenerator.appliesPreferredTrackTransform = true
-        imageGenerator.requestedTimeToleranceBefore = .zero
-        imageGenerator.requestedTimeToleranceAfter = .zero
+        try Task.checkCancellation()
 
-        let frames = try keyframeIndices.map { frameIndex in
-            guard frameIndex >= 0 else {
-                throw PicsewMediaError.invalidFrameIndex(frameIndex)
+        for frameIndex in keyframeIndices where frameIndex < 0 {
+            throw PicsewMediaError.invalidFrameIndex(frameIndex)
+        }
+
+        let metadata = try await loadMetadata(from: url, request: request)
+        guard !keyframeIndices.isEmpty else {
+            return PicsewFullResolutionKeyframeBatch(
+                metadata: metadata,
+                keyframeIndices: keyframeIndices,
+                frames: []
+            )
+        }
+
+        let onDecode = onFullResolutionKeyframeDecode
+        let frames = try await Self.runOnDecodeQueue { isCancelled in
+            let asset = AVURLAsset(url: url)
+            let imageGenerator = AVAssetImageGenerator(asset: asset)
+            imageGenerator.appliesPreferredTrackTransform = true
+            imageGenerator.requestedTimeToleranceBefore = .zero
+            imageGenerator.requestedTimeToleranceAfter = .zero
+
+            var extracted = [PicsewFullResolutionGrayFrame]()
+            extracted.reserveCapacity(keyframeIndices.count)
+
+            for frameIndex in keyframeIndices {
+                if isCancelled() {
+                    imageGenerator.cancelAllCGImageGeneration()
+                    throw CancellationError()
+                }
+
+                let timestampSeconds = Double(frameIndex) * metadata.frameIntervalSeconds
+                let time = CMTime(seconds: timestampSeconds, preferredTimescale: 600)
+                let cgImage = try imageGenerator.copyCGImage(at: time, actualTime: nil)
+                onDecode?(frameIndex)
+                extracted.append(
+                    try Self.makeFullResolutionGrayFrame(
+                        from: cgImage,
+                        index: frameIndex,
+                        timestampSeconds: timestampSeconds
+                    )
+                )
             }
 
-            let timestampSeconds = Double(frameIndex) * metadata.frameIntervalSeconds
-            let time = CMTime(seconds: timestampSeconds, preferredTimescale: 600)
-            let cgImage = try imageGenerator.copyCGImage(at: time, actualTime: nil)
-            return try makeFullResolutionGrayFrame(
-                from: cgImage,
-                index: frameIndex,
-                timestampSeconds: timestampSeconds
-            )
+            return extracted
         }
 
         return PicsewFullResolutionKeyframeBatch(
@@ -316,26 +617,52 @@ public struct PicsewMediaAnalyzer: Sendable {
         keyframeIndices: [Int],
         request: PicsewFrameExtractionRequest = .referenceBaseline
     ) async throws -> PicsewFullResolutionColorKeyframeBatch {
-        let metadata = try await loadMetadata(from: url, request: request)
-        let asset = AVURLAsset(url: url)
-        let imageGenerator = AVAssetImageGenerator(asset: asset)
-        imageGenerator.appliesPreferredTrackTransform = true
-        imageGenerator.requestedTimeToleranceBefore = .zero
-        imageGenerator.requestedTimeToleranceAfter = .zero
+        try Task.checkCancellation()
 
-        let frames = try keyframeIndices.map { frameIndex in
-            guard frameIndex >= 0 else {
-                throw PicsewMediaError.invalidFrameIndex(frameIndex)
+        for frameIndex in keyframeIndices where frameIndex < 0 {
+            throw PicsewMediaError.invalidFrameIndex(frameIndex)
+        }
+
+        let metadata = try await loadMetadata(from: url, request: request)
+        guard !keyframeIndices.isEmpty else {
+            return PicsewFullResolutionColorKeyframeBatch(
+                metadata: metadata,
+                keyframeIndices: keyframeIndices,
+                frames: []
+            )
+        }
+
+        let onDecode = onFullResolutionKeyframeDecode
+        let frames = try await Self.runOnDecodeQueue { isCancelled in
+            let asset = AVURLAsset(url: url)
+            let imageGenerator = AVAssetImageGenerator(asset: asset)
+            imageGenerator.appliesPreferredTrackTransform = true
+            imageGenerator.requestedTimeToleranceBefore = .zero
+            imageGenerator.requestedTimeToleranceAfter = .zero
+
+            var extracted = [PicsewFullResolutionColorFrame]()
+            extracted.reserveCapacity(keyframeIndices.count)
+
+            for frameIndex in keyframeIndices {
+                if isCancelled() {
+                    imageGenerator.cancelAllCGImageGeneration()
+                    throw CancellationError()
+                }
+
+                let timestampSeconds = Double(frameIndex) * metadata.frameIntervalSeconds
+                let time = CMTime(seconds: timestampSeconds, preferredTimescale: 600)
+                let cgImage = try imageGenerator.copyCGImage(at: time, actualTime: nil)
+                onDecode?(frameIndex)
+                extracted.append(
+                    try Self.makeFullResolutionColorFrame(
+                        from: cgImage,
+                        index: frameIndex,
+                        timestampSeconds: timestampSeconds
+                    )
+                )
             }
 
-            let timestampSeconds = Double(frameIndex) * metadata.frameIntervalSeconds
-            let time = CMTime(seconds: timestampSeconds, preferredTimescale: 600)
-            let cgImage = try imageGenerator.copyCGImage(at: time, actualTime: nil)
-            return try makeFullResolutionColorFrame(
-                from: cgImage,
-                index: frameIndex,
-                timestampSeconds: timestampSeconds
-            )
+            return extracted
         }
 
         return PicsewFullResolutionColorKeyframeBatch(
@@ -353,7 +680,37 @@ public struct PicsewMediaAnalyzer: Sendable {
         return videoTrack
     }
 
-    private func makeGrayFrame(
+    private static func runOnDecodeQueue<T: Sendable>(
+        _ work: @escaping @Sendable (_ isCancelled: @Sendable () -> Bool) throws -> T
+    ) async throws -> T {
+        try Task.checkCancellation()
+        let cancellationFlag = CancellationFlag()
+
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                decodeQueue.async {
+                    if cancellationFlag.isCancelled {
+                        continuation.resume(throwing: CancellationError())
+                        return
+                    }
+                    do {
+                        let result = try work { cancellationFlag.isCancelled }
+                        if cancellationFlag.isCancelled {
+                            continuation.resume(throwing: CancellationError())
+                        } else {
+                            continuation.resume(returning: result)
+                        }
+                    } catch {
+                        continuation.resume(throwing: error)
+                    }
+                }
+            }
+        } onCancel: {
+            cancellationFlag.cancel()
+        }
+    }
+
+    private static func makeLowResolutionGrayFrame(
         from image: CGImage,
         index: Int,
         timestampSeconds: Double,
@@ -373,7 +730,7 @@ public struct PicsewMediaAnalyzer: Sendable {
         )
     }
 
-    private func makeFullResolutionGrayFrame(
+    private static func makeFullResolutionGrayFrame(
         from image: CGImage,
         index: Int,
         timestampSeconds: Double
@@ -392,7 +749,7 @@ public struct PicsewMediaAnalyzer: Sendable {
         )
     }
 
-    private func makeFullResolutionColorFrame(
+    private static func makeFullResolutionColorFrame(
         from image: CGImage,
         index: Int,
         timestampSeconds: Double
@@ -411,7 +768,110 @@ public struct PicsewMediaAnalyzer: Sendable {
         )
     }
 
-    private func makeGrayRaster(
+    private static func makeGrayRaster(
+        from pixelBuffer: CVPixelBuffer,
+        preferredTransform: CGAffineTransform,
+        timestampSeconds: Double,
+        resizeScale: Double
+    ) throws -> (width: Int, height: Int, pixels: Data) {
+        CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
+
+        guard let baseAddress = CVPixelBufferGetBaseAddress(pixelBuffer) else {
+            throw PicsewMediaError.failedToReadFrame(timestampSeconds)
+        }
+
+        let bufferWidth = CVPixelBufferGetWidth(pixelBuffer)
+        let bufferHeight = CVPixelBufferGetHeight(pixelBuffer)
+        let sourceBytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer)
+        let sourceWidth = CGFloat(bufferWidth)
+        let sourceHeight = CGFloat(bufferHeight)
+
+        let transformedRect = CGRect(x: 0, y: 0, width: sourceWidth, height: sourceHeight)
+            .applying(preferredTransform)
+        let orientedWidth = max(1, Int(abs(transformedRect.width).rounded()))
+        let orientedHeight = max(1, Int(abs(transformedRect.height).rounded()))
+        let targetWidth = max(1, Int((Double(orientedWidth) * resizeScale).rounded()))
+        let targetHeight = max(1, Int((Double(orientedHeight) * resizeScale).rounded()))
+        let bytesPerRow = targetWidth
+        let grayColorSpace = CGColorSpaceCreateDeviceGray()
+
+        guard let context = CGContext(
+            data: nil,
+            width: targetWidth,
+            height: targetHeight,
+            bitsPerComponent: 8,
+            bytesPerRow: bytesPerRow,
+            space: grayColorSpace,
+            bitmapInfo: CGImageAlphaInfo.none.rawValue
+        ) else {
+            throw PicsewMediaError.invalidImageContext
+        }
+
+        context.interpolationQuality = .medium
+
+        let fSrc = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: sourceHeight)
+        let tNorm = preferredTransform.concatenating(
+            CGAffineTransform(translationX: -transformedRect.minX, y: -transformedRect.minY)
+        )
+        let orientedSpanWidth = max(1.0, abs(transformedRect.width))
+        let orientedSpanHeight = max(1.0, abs(transformedRect.height))
+        let fDst = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: orientedSpanHeight)
+        let scale = CGAffineTransform(
+            scaleX: CGFloat(targetWidth) / orientedSpanWidth,
+            y: CGFloat(targetHeight) / orientedSpanHeight
+        )
+        let drawTransform = fSrc
+            .concatenating(tNorm)
+            .concatenating(fDst)
+            .concatenating(scale)
+
+        do {
+            let rgbColorSpace = CGColorSpaceCreateDeviceRGB()
+            let bitmapInfo = CGBitmapInfo(
+                rawValue: CGBitmapInfo.byteOrder32Little.rawValue
+                    | CGImageAlphaInfo.noneSkipFirst.rawValue
+            )
+            guard
+                let dataProvider = CGDataProvider(
+                    dataInfo: nil,
+                    data: baseAddress,
+                    size: sourceBytesPerRow * bufferHeight,
+                    releaseData: { _, _, _ in }
+                ),
+                let cgImage = CGImage(
+                    width: bufferWidth,
+                    height: bufferHeight,
+                    bitsPerComponent: 8,
+                    bitsPerPixel: 32,
+                    bytesPerRow: sourceBytesPerRow,
+                    space: rgbColorSpace,
+                    bitmapInfo: bitmapInfo,
+                    provider: dataProvider,
+                    decode: nil,
+                    shouldInterpolate: true,
+                    intent: .defaultIntent
+                )
+            else {
+                throw PicsewMediaError.failedToReadFrame(timestampSeconds)
+            }
+
+            context.concatenate(drawTransform)
+            // Bitmap memory already stores CGImage rows from the visual top.
+            // drawTransform maps preferredTransform from top-left QuickTime coordinates
+            // into bottom-left CGContext coordinates without inverting the raster.
+            context.draw(cgImage, in: CGRect(x: 0, y: 0, width: sourceWidth, height: sourceHeight))
+        }
+
+        guard let rawData = context.data else {
+            throw PicsewMediaError.failedToReadFrame(timestampSeconds)
+        }
+
+        let pixels = Data(bytes: rawData, count: bytesPerRow * targetHeight)
+        return (targetWidth, targetHeight, pixels)
+    }
+
+    private static func makeGrayRaster(
         from image: CGImage,
         timestampSeconds: Double,
         resizeScale: Double
@@ -446,7 +906,7 @@ public struct PicsewMediaAnalyzer: Sendable {
         return (width, height, pixels)
     }
 
-    private func makeColorRaster(
+    private static func makeColorRaster(
         from image: CGImage,
         timestampSeconds: Double
     ) throws -> (width: Int, height: Int, bytesPerRow: Int, pixels: Data) {
@@ -530,7 +990,7 @@ public struct PicsewMediaAnalyzer: Sendable {
         let metadata = try loadStaticImagesMetadata(from: urls, request: request)
         let frames = try urls.enumerated().map { index, url in
             let image = try loadOrientedCGImage(from: url)
-            return try makeLowResolutionGrayFrame(
+            return try Self.makeLowResolutionGrayFrame(
                 from: image,
                 index: index,
                 timestampSeconds: Double(index),
@@ -548,7 +1008,7 @@ public struct PicsewMediaAnalyzer: Sendable {
         let indices = Array(0..<urls.count)
         let frames = try urls.enumerated().map { index, url in
             let image = try loadOrientedCGImage(from: url)
-            return try makeFullResolutionGrayFrame(
+            return try Self.makeFullResolutionGrayFrame(
                 from: image,
                 index: index,
                 timestampSeconds: Double(index)
@@ -569,7 +1029,7 @@ public struct PicsewMediaAnalyzer: Sendable {
         let indices = Array(0..<urls.count)
         let frames = try urls.enumerated().map { index, url in
             let image = try loadOrientedCGImage(from: url)
-            return try makeFullResolutionColorFrame(
+            return try Self.makeFullResolutionColorFrame(
                 from: image,
                 index: index,
                 timestampSeconds: Double(index)
@@ -603,4 +1063,27 @@ public struct PicsewMediaAnalyzer: Sendable {
         }
         throw PicsewMediaError.unsupportedImage(url)
     }
+}
+
+private final class CancellationFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+
+    var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cancelled
+    }
+
+    func cancel() {
+        lock.lock()
+        cancelled = true
+        lock.unlock()
+    }
+}
+
+private struct SendableVideoReaderInput: @unchecked Sendable {
+    let asset: AVURLAsset
+    let videoTrack: AVAssetTrack
+    let preferredTransform: CGAffineTransform
 }

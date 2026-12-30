@@ -122,6 +122,7 @@ public struct PicsewNativeAppPipeline: PicsewAppPipelineRunning, Sendable {
 
         let lowResBatch = try await analyzer.extractLowResolutionGrayFrames(
             from: videoURL,
+            metadata: metadata,
             request: extractionRequest
         )
         emit(.lowResolutionFramesExtracted)
@@ -154,26 +155,23 @@ public struct PicsewNativeAppPipeline: PicsewAppPipelineRunning, Sendable {
         let filtered = PicsewFilteredKeyframes(cleanIndices: restored)
         emit(.cleanKeyframesFiltered)
 
-        let grayBatch = try await analyzer.extractFullResolutionGrayKeyframes(
+        let fullResolutionKeyframes = try await analyzer.extractFullResolutionKeyframes(
             from: videoURL,
             keyframeIndices: filtered.cleanIndices,
+            metadata: metadata,
             request: extractionRequest
         )
         emit(.fullResolutionGrayKeyframesExtracted)
 
         let offsetCalculation = try offsetCalculator.calculate(
-            in: grayBatch,
+            in: fullResolutionKeyframes.grayBatch,
             refinedWindow: detection.refinedWindow,
             excludedRegions: controls.map { scaled($0, by: 1 / scale) },
             minimumConfidence: 0.7
         )
         emit(.offsetsCalculated)
 
-        let colorBatch = try await analyzer.extractFullResolutionColorKeyframes(
-            from: videoURL,
-            keyframeIndices: filtered.cleanIndices,
-            request: extractionRequest
-        )
+        let colorBatch = fullResolutionKeyframes.colorBatch
         emit(.fullResolutionColorKeyframesExtracted)
 
         let stitchedImage = try stitcher.stitch(

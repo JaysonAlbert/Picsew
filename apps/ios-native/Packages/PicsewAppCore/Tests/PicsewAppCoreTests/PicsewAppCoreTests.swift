@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import ImageIO
+import PicsewMedia
 import Testing
 import UniformTypeIdentifiers
 
@@ -36,6 +37,22 @@ func pipelineReturnsStitchedSampleVideoResult() async throws {
     #expect(result.stitchedImage.width == result.metadata.width)
     #expect(result.stitchedImage.bytesPerRow == result.metadata.width * 4)
     #expect(result.stitchedImage.pixels.count == result.stitchedImage.bytesPerRow * result.stitchedImage.height)
+}
+
+@Test("native app pipeline decodes each full-resolution keyframe only once")
+func pipelineDecodesEachFullResolutionKeyframeOnlyOnce() async throws {
+    let recorder = DecodedKeyframeRecorder()
+    let pipeline = PicsewNativeAppPipeline(
+        analyzer: PicsewMediaAnalyzer { frameIndex in
+            recorder.append(frameIndex)
+        }
+    )
+    let url = try sampleVideoURL()
+
+    let result = try await pipeline.run(videoURL: url, onProgress: nil)
+
+    #expect(!result.filtered.cleanIndices.isEmpty)
+    #expect(recorder.indices() == result.filtered.cleanIndices)
 }
 
 @Test("native app pipeline stitches overlapping static screenshots")
@@ -208,5 +225,22 @@ private final class StageRecorder: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return recordedStages
+    }
+}
+
+private final class DecodedKeyframeRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var recordedIndices = [Int]()
+
+    func append(_ index: Int) {
+        lock.lock()
+        recordedIndices.append(index)
+        lock.unlock()
+    }
+
+    func indices() -> [Int] {
+        lock.lock()
+        defer { lock.unlock() }
+        return recordedIndices
     }
 }
