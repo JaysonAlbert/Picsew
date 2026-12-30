@@ -6,6 +6,36 @@ const deployWorkflowPath = resolve(
   process.cwd(),
   ".github/workflows/deploy.yml",
 );
+const iosHarnessWorkflowPath = resolve(
+  process.cwd(),
+  ".github/workflows/ios-native-harness.yml",
+);
+
+const expectedConcurrencyBlock = [
+  "concurrency:",
+  "  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}",
+  "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
+].join("\n");
+
+describe("GitHub Actions workflow concurrency contract", () => {
+  const workflowFiles = [
+    { name: "deploy.yml", path: deployWorkflowPath },
+    { name: "ios-native-harness.yml", path: iosHarnessWorkflowPath },
+  ];
+
+  for (const { name, path } of workflowFiles) {
+    it(`cancels superseded PR runs while queuing push runs in ${name}`, () => {
+      const workflow = readFileSync(path, "utf8");
+      const onIdx = workflow.indexOf("on:");
+      const concurrencyIdx = workflow.indexOf(expectedConcurrencyBlock);
+      const jobsIdx = workflow.indexOf("jobs:");
+
+      expect(onIdx).toBeGreaterThan(-1);
+      expect(concurrencyIdx).toBeGreaterThan(onIdx);
+      expect(jobsIdx).toBeGreaterThan(concurrencyIdx);
+    });
+  }
+});
 
 describe("Web deploy workflow atomic release contract", () => {
   const workflow = readFileSync(deployWorkflowPath, "utf8");

@@ -190,3 +190,25 @@
 
 - 实际改动 — 合并 `origin/main`（`4c9831d`，引入 `.github/workflows/deploy.yml`、`.github/workflows/ios-native-harness.yml`、`docs/features/native-media-sequential-decode.md`、`apps/ios-native/Packages/PicsewAppCore/Sources/PicsewAppCore/PicsewAppCore.swift` 与 `apps/ios-native/Packages/PicsewMedia/Tests/PicsewMediaTests/PicsewMediaTests.swift` 的变更），解决 `PICSEW-IMPROVEMENT-LOG.md`、`apps/ios-native/Packages/PicsewMedia/Sources/PicsewMedia/PicsewMedia.swift` 与 `apps/ios-native/Packages/PicsewAppCore/Tests/PicsewAppCoreTests/PicsewAppCoreTests.swift` 的合并冲突；在 `apps/ios-native/Packages/PicsewMedia/Sources/PicsewMedia/PicsewMedia.swift` 中保留 `maxStaticImageCount` 与 `origin/main` 的 `decodeQueue`/`onFullResolutionKeyframeDecode` 初始化器，新增 `private static func makeLowResolutionGrayFrame`，并将静态截图提取方法对帧转换辅助方法的调用更新为 `Self.makeLowResolutionGrayFrame`、`Self.makeFullResolutionGrayFrame` 与 `Self.makeFullResolutionColorFrame`。
 - 结果与证据 — `npm run check`（0 错误，7 条原有警告）、`npm run test:unit`（20 个测试文件 120/120 项通过）、`npm run build`、`npm run ios:harness:check`、`node --test scripts/agent/check-improvement-log.test.mjs`（3/3）、`node --test scripts/agent/check-ios-ledger.test.mjs`（2/2）、Ruby `YAML.safe_load` 工作流权限校验（两个工作流顶层均为 `{"contents"=>"read"}`）以及非视频 Playwright E2E（42/43 首次通过，`v2 fixed control` 偶发超时复跑 5.3s 通过）均通过。当前 Linux 沙箱未安装 `ffmpeg`/`ffprobe` 与 `swift`/`xcodebuild`，`npm run test:video:gate`、多浏览器矩阵与 Native iOS Swift/Xcode 编译测试由 GitHub Actions CI 验证。
+
+## 2026-12-30 · workflow-concurrency-01 · 改动前
+
+- 问题与原因 — `workflow-concurrency`。`.github/workflows/deploy.yml` 与 `.github/workflows/ios-native-harness.yml` 均缺少顶层 `concurrency` 配置，PR 连续推送时旧运行与新运行在 `ubuntu-24.04` 和 `macos-latest` 上并行执行直至结束（最近 100 次运行中存在 3 组同分支 PR 重叠，最长重叠 8m 22s）。拟在两个工作流 `on:` 之后增加顶层 `concurrency`，按 `${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}` 分组并仅在 `pull_request` 事件启用 `cancel-in-progress`，避免中断 `push` 部署。
+- 预期 — PR 连续提交时自动取消同一 PR 的过期运行；`main`/`master` 的 `push` 事件保持 `cancel-in-progress: false`，排队执行以免中断 `/var/www/picsew/.staging` 原子发布；工作流契约单测与原有校验全部通过。
+- 环境 — 基线 `977a462`，本地 Node 22 / Vitest / ESLint / TypeScript / Vite / YAML 解析校验。
+
+## 2026-12-30 · workflow-concurrency-01 · 评估后
+
+- 实际改动 — 基于 `977a462`。`.github/workflows/deploy.yml` 与 `.github/workflows/ios-native-harness.yml` 在 `on:` 后添加顶层 `concurrency` 配置，使用 `group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}` 与 `cancel-in-progress: ${{ github.event_name == 'pull_request' }}`。`src/lib/deploy-workflow.test.ts` 新增工作流并发契约断言，校验两个工作流的顶层 `concurrency` 块位置及表达式。
+- 结果与证据 — YAML 解析校验两个工作流均通过。`npm run test:unit` 18 文件 88/88 通过（含 `src/lib/deploy-workflow.test.ts` 6/6）。`node --test scripts/agent/check-improvement-log.test.mjs` 3/3 通过。`npm run typecheck`、`npm run lint`（0 错误，7 条既有警告）与 `npm run build` 均通过。实际 GitHub Actions 取消行为需在 PR 推送后由 CI 运行时确认。
+
+## 2026-12-30 · static-screenshot-stitching-06 · 改动前
+
+- 问题与原因 — `static-screenshot-stitching`。PR #85 的基线分支 `origin/main` 新增合入 #79（`7aac234`，为 GitHub Actions 工作流添加顶层 `concurrency` 配置及契约单测），导致与特性分支在 `PICSEW-IMPROVEMENT-LOG.md` 发生合并冲突。
+- 预期 — 合并 `origin/main`（`7aac234`）并解决 `PICSEW-IMPROVEMENT-LOG.md` 冲突，完整保留 `origin/main` 的工作流并发配置与契约单测及本分支的静态截图拼接改动；`npm run check`、`npm run test:unit`、`npm run build`、`npm run ios:harness:check`、YAML 校验及 `npm run log:check` 均通过。
+- 环境 — 基于 `a57d83e` 合并 `origin/main`（`7aac234`），Linux 沙箱 Node 22 + Vitest + Ruby YAML 校验；无头 FFmpeg 视频门禁、多浏览器 E2E 矩阵与原生 iOS Swift/Xcode 编译测试由 GitHub Actions CI 执行。
+
+## 2026-12-30 · static-screenshot-stitching-06 · 评估后
+
+- 实际改动 — 合并 `origin/main`（`7aac234`，引入 `.github/workflows/deploy.yml`、`.github/workflows/ios-native-harness.yml` 与 `src/lib/deploy-workflow.test.ts` 的工作流顶层 `concurrency` 配置及契约单测），并在 `PICSEW-IMPROVEMENT-LOG.md` 中保留当前分支既有记录前缀后按序追加 `origin/main` 的 `workflow-concurrency-01` 记录及本次合并记录。
+- 结果与证据 — Ruby `YAML.safe_load` 校验 `.github/workflows/deploy.yml` 与 `.github/workflows/ios-native-harness.yml` 均同时保留顶层 `permissions` 与 `concurrency`；`npm run check`（0 错误，7 条既有警告）、`npm run test:unit`（20 个测试文件 122/122 项通过，含 `src/lib/deploy-workflow.test.ts` 8/8）、`npm run build`、`npm run ios:harness:check`、`node --test scripts/agent/check-improvement-log.test.mjs`（3/3）以及 `npm run log:check -- --staged` 与 `npm run log:check -- --base origin/main --head HEAD` 均通过。当前 Linux 沙箱未安装 `ffmpeg`/`ffprobe` 与 `swift`/`xcodebuild`，相关视频门禁与原生 iOS 编译测试由 GitHub Actions CI 验证。
