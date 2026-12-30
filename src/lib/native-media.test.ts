@@ -3,6 +3,7 @@ import {
   getBase64Payload,
   isLikelyUserCancellation,
   resolveDataUrl,
+  shareExportFiles,
 } from "./native-media";
 
 afterEach(() => {
@@ -27,6 +28,78 @@ describe("native-media helpers", () => {
     expect(isLikelyUserCancellation(new Error("Permission denied"))).toBe(
       false,
     );
+  });
+
+  it("passes multiple typed File objects to navigator.share when supported", async () => {
+    const shareMock = vi.fn().mockResolvedValue(undefined);
+    const canShareMock = vi.fn().mockReturnValue(true);
+    vi.stubGlobal("navigator", {
+      share: shareMock,
+      canShare: canShareMock,
+    });
+
+    await shareExportFiles(
+      [
+        {
+          fileName: "long-screenshot-01.jpg",
+          mimeType: "image/jpeg",
+          blob: new Blob(["slice1"], { type: "image/jpeg" }),
+        },
+        {
+          fileName: "long-screenshot-02.jpg",
+          mimeType: "image/jpeg",
+          blob: new Blob(["slice2"], { type: "image/jpeg" }),
+        },
+      ],
+      { title: "Long Screenshot", text: "Two slices" },
+    );
+
+    expect(shareMock).toHaveBeenCalledTimes(1);
+    const payload = shareMock.mock.calls[0]?.[0] as { files: File[] };
+    expect(payload.files).toHaveLength(2);
+    expect(payload.files[0]?.name).toBe("long-screenshot-01.jpg");
+    expect(payload.files[0]?.type).toBe("image/jpeg");
+    expect(payload.files[1]?.name).toBe("long-screenshot-02.jpg");
+  });
+
+  it("falls back to sharing the ZIP archive if multi-file sharing is unsupported", async () => {
+    const shareMock = vi.fn().mockResolvedValue(undefined);
+    const canShareMock = vi.fn(
+      (data: { files?: File[] }) => data.files?.length === 1,
+    );
+    vi.stubGlobal("navigator", {
+      share: shareMock,
+      canShare: canShareMock,
+    });
+
+    await shareExportFiles(
+      [
+        {
+          fileName: "long-screenshot-01.jpg",
+          mimeType: "image/jpeg",
+          blob: new Blob(["slice1"], { type: "image/jpeg" }),
+        },
+        {
+          fileName: "long-screenshot-02.jpg",
+          mimeType: "image/jpeg",
+          blob: new Blob(["slice2"], { type: "image/jpeg" }),
+        },
+      ],
+      {
+        title: "Long Screenshot",
+        text: "Slices",
+        fallbackZip: {
+          fileName: "long-screenshot-slices.zip",
+          blob: new Blob(["PK"], { type: "application/zip" }),
+        },
+      },
+    );
+
+    expect(shareMock).toHaveBeenCalledTimes(1);
+    const payload = shareMock.mock.calls[0]?.[0] as { files: File[] };
+    expect(payload.files).toHaveLength(1);
+    expect(payload.files[0]?.name).toBe("long-screenshot-slices.zip");
+    expect(payload.files[0]?.type).toBe("application/zip");
   });
 
   it("returns data URLs unchanged without fetching", async () => {
