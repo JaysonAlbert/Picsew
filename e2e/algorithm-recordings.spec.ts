@@ -1,68 +1,15 @@
 import { test, versions, startMeasurement } from "./video-comparison";
 import { verifyDocument } from "./document-coverage";
+import {
+  documentSizes,
+  scrollSamples,
+  type ScrollSample,
+} from "./document-tracks";
 import { expect, type Locator } from "@playwright/test";
 import { existsSync, writeFileSync } from "node:fs";
 import { recordingPath } from "./video-fixtures";
 
 const runRecordings = process.env.PICSEW_VIDEO_E2E === "1";
-
-// Scroll distances measured independently in the source at stationary pauses.
-// The two paused chat recordings use overlapping bands through the footer.
-// The smaller desktop recordings use landmarks between fast flicks.
-type ScrollSample = [seconds: number, offset: number];
-const scrollSamples: Record<string, ScrollSample[]> = {
-  "demo1.mp4": [
-    [0.5, 0],
-    [4.65, 515],
-    [7.05, 1426],
-    [9.8, 2576],
-    [10.5, 3195],
-    [12.1, 3940],
-    [14, 5231],
-    [15.6, 5657],
-  ],
-  "demo2.mp4": [
-    [0.5, 0],
-    [3, 652],
-    [4.6, 1798],
-    [5.4, 2460],
-    [6.7, 3691],
-    [9.1, 4862],
-    [9.8, 5197],
-    [12.85, 7312],
-    [17.1, 10600],
-    [18.8, 10898],
-  ],
-  "fixtures/recordings/scroll-2026-12-24-08-26-48.mp4": [
-    [0.5, 0],
-    [2, 602],
-    [3.5, 1250],
-    [4.75, 1831],
-    [5.75, 2268],
-    [6.75, 2858],
-    [8, 3296],
-  ],
-  "fixtures/recordings/scroll-2026-12-24-08-28-04.mp4": [
-    [0.5, 0],
-    [3, 690],
-    [5, 1455],
-    [8, 2223],
-    [10, 2968],
-    [12.25, 3256],
-  ],
-};
-
-// Native dimensions plus travel measured over consecutive original frames.
-const documentSizes: Record<string, [number, number]> = {
-  "demo.MP4": [1206, 5004],
-  "demo1.mp4": [1018, 6601],
-  "demo2.mp4": [880, 11842],
-  "demo3.mp4": [1206, 7568],
-  "demo4.mp4": [1206, 30707],
-  "demo5.mp4": [1206, 12027],
-  "test-video.mp4": [756, 1885],
-  "fixtures/recordings/floating-arrow-2026-10-01.mp4": [1206, 8108],
-};
 
 test.describe("existing real recording outputs [video]", () => {
   // Local codec recordings are explicitly opt-in and include ignored user samples.
@@ -178,11 +125,25 @@ test.describe("existing real recording outputs [video]", () => {
             source.removeAttribute("src");
             source.load();
           }
+          const src = (image as HTMLImageElement).src;
+          let pngBase64: string;
+          if (src.startsWith("data:")) {
+            pngBase64 = src.split(",")[1]!;
+          } else {
+            const bytes = new Uint8Array(
+              await (await fetch(src)).arrayBuffer(),
+            );
+            let binary = "";
+            for (let i = 0; i < bytes.length; i += 0x8000) {
+              binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+            }
+            pngBase64 = btoa(binary);
+          }
           return {
             arrowRows,
             width: (image as HTMLImageElement).naturalWidth,
             height: (image as HTMLImageElement).naturalHeight,
-            src: (image as HTMLImageElement).src,
+            pngBase64,
             hasPixels: context.getImageData(0, 0, 1, 1).data[3]! > 0,
           };
         }, fileName);
@@ -198,7 +159,7 @@ test.describe("existing real recording outputs [video]", () => {
         ).toEqual([]);
         writeFileSync(
           testInfo.outputPath("stitched.png"),
-          Buffer.from(output.src.split(",")[1]!, "base64"),
+          Buffer.from(output.pngBase64, "base64"),
         );
         writeFileSync(
           testInfo.outputPath("diagnostics.json"),

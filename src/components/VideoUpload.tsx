@@ -1,4 +1,5 @@
 import type { VideoSelectionSource } from "../lib/analytics-events";
+import type { ProcessingFailureReason } from "../lib/picsew-utils";
 import { useEffect, useMemo, useRef, useState, type Ref } from "react";
 import {
   Check,
@@ -53,6 +54,7 @@ interface VideoUploadProps {
   generationFailed?: boolean;
   inlineError?: UploadNotice | null;
   onSelectionNotice?: (notice: UploadNotice | null) => void;
+  generationFailureReason?: ProcessingFailureReason | null;
   videoPickerRef?: Ref<HTMLButtonElement>;
   onReload?: () => void;
   supportsNativeImport?: boolean;
@@ -114,6 +116,7 @@ export function VideoUpload({
   generationFailed = false,
   inlineError = null,
   onSelectionNotice,
+  generationFailureReason = null,
   videoPickerRef,
   onReload,
   supportsNativeImport = false,
@@ -264,7 +267,13 @@ export function VideoUpload({
             : effectiveNotice
               ? effectiveNotice
               : generationFailed
-                ? { key: "upload.errors.generation" }
+                ? {
+                    key:
+                      generationFailureReason &&
+                      generationFailureReason !== "unknown"
+                        ? `upload.errors.reasons.${generationFailureReason}`
+                        : "upload.errors.generation",
+                  }
                 : null;
 
   const isPreparing = hasImages
