@@ -141,4 +141,58 @@ describe("VideoUpload", () => {
     expect(markup).toContain("product-screenshot-item--error");
     expect(markup).toContain("upload.errors.mismatchedWidths");
   });
+
+  it("keeps the primary action disabled without error when engineStatus is idle and no video is selected", () => {
+    const markup = renderToStaticMarkup(
+      <VideoUpload
+        selectedVideo={null}
+        videoPreviewUrl={null}
+        onVideoSelect={() => undefined}
+        onStartProcessing={() => undefined}
+        engineStatus="idle"
+        recordingStatus="checking"
+      />,
+    );
+
+    expect(markup).toContain("upload.startProcessing");
+    expect(markup).not.toContain('role="alert"');
+    expect(markup).not.toContain("upload.errors.engine");
+    expect(markup).toContain("disabled");
+  });
+
+  it("shows the preparing label while a video is selected and OpenCV is loading", () => {
+    const file = new File(["demo"], "demo.mp4", { type: "video/mp4" });
+    const markup = renderToStaticMarkup(
+      <VideoUpload
+        selectedVideo={file}
+        videoPreviewUrl="blob:demo"
+        onVideoSelect={() => undefined}
+        onStartProcessing={() => undefined}
+        engineStatus="loading"
+        recordingStatus="ready"
+      />,
+    );
+
+    expect(markup).toContain("upload.loadingResources");
+    expect(markup).not.toContain('role="alert"');
+    expect(markup).toContain("disabled");
+  });
+
+  it("shows the engine error alert and reload button when engineStatus is failed", () => {
+    const file = new File(["demo"], "demo.mp4", { type: "video/mp4" });
+    const markup = renderToStaticMarkup(
+      <VideoUpload
+        selectedVideo={file}
+        videoPreviewUrl="blob:demo"
+        onVideoSelect={() => undefined}
+        onStartProcessing={() => undefined}
+        engineStatus="failed"
+        recordingStatus="ready"
+      />,
+    );
+
+    expect(markup).toContain('role="alert"');
+    expect(markup).toContain("upload.errors.engine");
+    expect(markup).toContain("upload.reloadPage");
+  });
 });

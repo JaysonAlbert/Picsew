@@ -135,3 +135,25 @@
 
 - 实际改动 — 合并 `origin/main`（`cbf8df1`），解决 `PICSEW-IMPROVEMENT-LOG.md`、`src/App.tsx`、`src/components/VideoUpload.tsx`、`src/lib/native-media.test.ts`、`src/locales/en.json`、`src/locales/zh.json` 的合并冲突，并在 `src/App.tsx` 的静态截图输出分支统一使用 `exportCanvasToImageUrl` 与 `replaceGeneratedImage` 回收 ObjectURL。
 - 结果与证据 — `npm run typecheck`、`npm run lint`（0 错误，7 条原有警告）、`npm run test:unit`（20 个测试文件 117/117 项通过）、`npm run build`、`PICSEW_VIDEO_E2E=1 npx playwright test --grep-invert "\[video\]"`（42/42 通过）、`node --test scripts/agent/check-improvement-log.test.mjs`（3/3）与 `npm run log:check` 均通过。当前 Linux 沙箱未安装 `ffmpeg`/`ffprobe` 与 `swift`/`xcodebuild`，`npm run test:video:gate`、多浏览器矩阵与 Native iOS Swift 测试将由 GitHub Actions CI 验证。
+
+## 2026-12-29 · web-defer-opencv-01 · 改动前
+
+- 问题与原因 — `web-defer-opencv`。`src/App.tsx` 在组件挂载时的 `useEffect` 无条件动态导入 `./lib/opencv` 并等待 `getOpenCV()`，绕过了 `vite.config.ts` 中的 `opencv` 懒加载分块，导致每个访问者在首屏即下载并编译约 3.84 MB gzip（11.33 MB 原始）的 OpenCV.js。拟在 `src/App.tsx` 与 `src/components/VideoUpload.tsx` 引入 `"idle"` 引擎状态，改为在用户选择视频（文件选择、拖拽、粘贴或原生导入）时触发且去重加载 OpenCV，保留现有分块配置、UI 文案与拼接逻辑。不采用移除懒分块或迁移 Web Worker 的方案，以控制改动面并直接消除首屏传输与编译开销。详见 [设计文档](docs/features/web-defer-opencv-loading.md)。
+- 预期 — 首屏访问 `/` 不发出任何 `opencv` 模块或分块请求，生产构建首屏资源保持约 169 kB gzip；选择视频后并发加载 OpenCV 与视频元数据并仅触发一次加载；清除或替换视频不重复下载也不将已就绪状态重置为加载中；加载失败时展示刷新提示并可恢复。所有既有单元测试与冒烟 E2E 保持通过。
+- 环境 — 基线 `977a462`，Linux 沙箱 Node 20、Vitest、Playwright Chromium/WebKit 与 Vite 生产构建。计划验证类型检查、lint、单元测试、冒烟 E2E、生产构建包体积审计与日志校验。
+
+## 2026-12-29 · web-defer-opencv-01 · 评估后
+
+- 实际改动 — 基于 `977a462` 分支工作区。新增 `docs/features/web-defer-opencv-loading.md` 记录设计与验收标准。`src/App.tsx` 将 `engineStatus` 初始状态改为 `"idle"`，移除挂载期无条件导入 OpenCV 的 `useEffect`，新增去重加载函数 `ensureOpenCVLoaded` 并在 `handleVideoSelect` 选择非空文件时触发，失败时重置 Promise 引用以支持重试或刷新恢复。`src/components/VideoUpload.tsx` 扩展 `engineStatus` 类型支持 `"idle"`。`src/components/VideoUpload.test.tsx` 增加 `"idle"`、`"loading"` 与 `"failed"` 状态单测。`e2e/web-ui.spec.ts` 更新 OpenCV 加载失败恢复用例（先选择视频再断言刷新提示），并新增首屏零 OpenCV 请求及清除/替换不重复加载的回归用例。
+- 结果与证据 — `npm run check`（`eslint . && tsc --noEmit`）0 错误（7 条既有警告）；`npm run test:unit` 18 文件 89/89 通过；`npm run build` 成功，生产构建 `build/index.html` 仅引用核心资源（合计约 169.83 kB gzip），`opencv-C-dJGMTv.js`（11,327.95 kB raw / 3,837.21 kB gzip）保留为按需分块；在 `vite preview` 实测首屏 OpenCV 请求数为 0，选择 `clean.webm` 后加载 `opencv` 分块并完成端到端拼接，清除重选后不产生重复请求；Playwright Chromium 冒烟 E2E 42/42 通过（`v2 white` 首次出现一次 1397 vs 1400 偶发抖动，单独复跑通过）。沙箱预装 `webkit-2388` 与 `@playwright/test@1.51.0` 存在协议版本不匹配（`Emulation.setAuthCredentials`），未在本地跑通 `mobile-webkit` 及私有视频全量门禁，需由 CI 的 Chromium + WebKit 及本地全量视频门禁补足验证。
+
+## 2026-12-30 · static-screenshot-stitching-04 · 改动前
+
+- 问题与原因 — `static-screenshot-stitching`。PR #85 的基线分支 `origin/main` 已合入 #71（`8a70c11`，延迟加载 OpenCV 直到用户选择媒体，引入 `engineStatus: "idle"` 与 `ensureOpenCVLoaded`），与特性分支在 `PICSEW-IMPROVEMENT-LOG.md` 与 `src/components/VideoUpload.test.tsx` 产生合并冲突；同时 `src/App.tsx` 的静态截图选择/追加入口（`handleImagesSelect`、`handleImagesAdd`）也需调用 `ensureOpenCVLoaded`，且 `e2e/web-ui.spec.ts` 新增用例中的按钮文案需对齐 `Choose files`。
+- 预期 — 合并 `origin/main`（`8a70c11`）并解决冲突后，首屏保持零 OpenCV 请求，选择视频或静态截图均触发且仅触发一次 OpenCV 加载；`npm run check`、`npm run test:unit`、`npm run build`、非视频 Playwright E2E 与 `npm run log:check` 全部通过。
+- 环境 — 基于 `6d0cd79` 合并 `origin/main`（`8a70c11`），Linux 沙箱 Node 22 + Vitest + Playwright Chrome；无头 FFmpeg 视频门禁、多浏览器矩阵与原生 iOS 测试由 GitHub Actions CI 执行。
+
+## 2026-12-30 · static-screenshot-stitching-04 · 评估后
+
+- 实际改动 — 合并 `origin/main`（`8a70c11`，含 `docs/features/web-defer-opencv-loading.md` 与 `src/components/VideoUpload.tsx`），解决 `PICSEW-IMPROVEMENT-LOG.md` 与 `src/components/VideoUpload.test.tsx` 的合并冲突，在 `src/App.tsx` 的 `handleImagesSelect` 和 `handleImagesAdd` 中补充调用 `ensureOpenCVLoaded()`，并将 `e2e/web-ui.spec.ts` 新增延迟加载用例的按钮断言更新为 `Choose files`。
+- 结果与证据 — `npm run check`（0 错误，7 条原有警告）、`npm run test:unit`（20 个测试文件 120/120 项通过）、`npm run build`、`PICSEW_VIDEO_E2E=1 npx playwright test --grep-invert "\[video\]"`（43/43 项通过，含首屏零 OpenCV 请求与静态截图拼接用例）及 `node --test scripts/agent/check-improvement-log.test.mjs`（3/3）均通过。当前 Linux 沙箱未安装 `ffmpeg`/`ffprobe` 与 `swift`/`xcodebuild`，`npm run test:video:gate`、多浏览器矩阵与 Native iOS Swift 测试由 GitHub Actions CI 验证。

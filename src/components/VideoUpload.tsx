@@ -49,7 +49,7 @@ interface VideoUploadProps {
   onImagesReorder?: (fromIndex: number, toIndex: number) => void;
   onClearSelection?: () => void;
   onStartProcessing: () => void;
-  engineStatus: "loading" | "ready" | "failed";
+  engineStatus: "idle" | "loading" | "ready" | "failed";
   recordingStatus: "checking" | "ready" | "unreadable";
   generationFailed?: boolean;
   inlineError?: UploadNotice | null;

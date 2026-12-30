@@ -217,6 +217,40 @@ test("onboarding keeps keyboard focus in the dialog and returns it to import", a
   ).toBeFocused();
 });
 
+test("OpenCV is not requested on initial mount and loads once on video selection", async ({
+  page,
+}) => {
+  const opencvRequests: string[] = [];
+  page.on("request", (request) => {
+    if (/opencv/i.test(request.url())) {
+      opencvRequests.push(request.url());
+    }
+  });
+  await prepareJourney(page);
+  await page.goto("/");
+
+  const create = page.getByRole("button", {
+    name: "Create screenshot",
+    exact: true,
+  });
+  await expect(
+    page.getByRole("button", { name: "Choose files" }),
+  ).toBeVisible();
+  await expect(create).toBeDisabled();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  expect(opencvRequests).toEqual([]);
+
+  await selectRecording(page);
+  await expect(create).toBeEnabled();
+  expect(opencvRequests).toHaveLength(1);
+
+  await page.getByRole("button", { name: "Clear selection" }).click();
+  await expect(create).toBeDisabled();
+  await selectRecording(page);
+  await expect(create).toBeEnabled();
+  expect(opencvRequests).toHaveLength(1);
+});
+
 test("OpenCV load failure offers a page reload", async ({ page }, testInfo) => {
   await prepareJourney(page);
   let requests = 0;
@@ -230,6 +264,9 @@ test("OpenCV load failure offers a page reload", async ({ page }, testInfo) => {
     }),
   );
   await page.goto("/");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  expect(requests).toBe(0);
+  await selectRecording(page);
   await expect(page.getByRole("alert")).toContainText("Reload the page");
   await page.screenshot({ path: testInfo.outputPath("opencv-recovery.png") });
   await page.getByRole("button", { name: "Reload page" }).click();
