@@ -135,3 +135,14 @@
 
 - 实际改动 — 基于 `977a462`，为 `.github/workflows/deploy.yml` 和 `.github/workflows/ios-native-harness.yml` 在顶层 `on:` 与 `env:` 之间添加 `permissions:`（仅 `contents: read`），保留原有触发条件、步骤与部署逻辑不变。
 - 结果与证据 — Ruby `YAML.safe_load` 静态校验通过，确认 `.github/workflows/` 下两个文件顶层均为 `{"contents"=>"read"}` 且无作业级写权限；`node --test scripts/agent/check-improvement-log.test.mjs` 3/3 通过，`npm run log:check -- --staged` 与 `npm run log:check -- --base origin/main --head HEAD` 验证通过。沙箱无法本地执行 GitHub Actions 令牌签发与远端 SSH 部署，剩余验证依赖 PR 与主分支 CI 运行。
+
+## 2026-12-30 · workflow-concurrency-01 · 改动前
+
+- 问题与原因 — `workflow-concurrency`。`.github/workflows/deploy.yml` 与 `.github/workflows/ios-native-harness.yml` 均缺少顶层 `concurrency` 配置，PR 连续推送时旧运行与新运行在 `ubuntu-24.04` 和 `macos-latest` 上并行执行直至结束（最近 100 次运行中存在 3 组同分支 PR 重叠，最长重叠 8m 22s）。拟在两个工作流 `on:` 之后增加顶层 `concurrency`，按 `${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}` 分组并仅在 `pull_request` 事件启用 `cancel-in-progress`，避免中断 `push` 部署。
+- 预期 — PR 连续提交时自动取消同一 PR 的过期运行；`main`/`master` 的 `push` 事件保持 `cancel-in-progress: false`，排队执行以免中断 `/var/www/picsew/.staging` 原子发布；工作流契约单测与原有校验全部通过。
+- 环境 — 基线 `977a462`，本地 Node 22 / Vitest / ESLint / TypeScript / Vite / YAML 解析校验。
+
+## 2026-12-30 · workflow-concurrency-01 · 评估后
+
+- 实际改动 — 基于 `977a462`。`.github/workflows/deploy.yml` 与 `.github/workflows/ios-native-harness.yml` 在 `on:` 后添加顶层 `concurrency` 配置，使用 `group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}` 与 `cancel-in-progress: ${{ github.event_name == 'pull_request' }}`。`src/lib/deploy-workflow.test.ts` 新增工作流并发契约断言，校验两个工作流的顶层 `concurrency` 块位置及表达式。
+- 结果与证据 — YAML 解析校验两个工作流均通过。`npm run test:unit` 18 文件 88/88 通过（含 `src/lib/deploy-workflow.test.ts` 6/6）。`node --test scripts/agent/check-improvement-log.test.mjs` 3/3 通过。`npm run typecheck`、`npm run lint`（0 错误，7 条既有警告）与 `npm run build` 均通过。实际 GitHub Actions 取消行为需在 PR 推送后由 CI 运行时确认。
