@@ -20,6 +20,7 @@ type AppUtilityMenuProps = {
   onOpenGuide?: () => void;
   theme?: ThemeMode;
   onToggleTheme?: () => void;
+  disabled?: boolean;
 };
 
 export function AppUtilityMenu({
@@ -29,11 +30,13 @@ export function AppUtilityMenu({
   onOpenGuide,
   theme = "light",
   onToggleTheme,
+  disabled = false,
 }: AppUtilityMenuProps) {
   const { t } = useTranslation();
+  const isOpen = open && !disabled;
 
   useEffect(() => {
-    if (!open) {
+    if (!isOpen) {
       return;
     }
 
@@ -45,7 +48,7 @@ export function AppUtilityMenu({
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [open, onOpenChange]);
+  }, [isOpen, onOpenChange]);
 
   return (
     <div className="app-utility-anchor">
@@ -54,19 +57,25 @@ export function AppUtilityMenu({
         variant="outline"
         size="icon"
         className="app-utility-menu-button"
-        aria-expanded={open}
+        disabled={disabled}
+        aria-expanded={isOpen}
         aria-controls="app-utility-sheet"
-        aria-label={t("app.menu.open")}
-        onClick={() => onOpenChange(!open)}
+        aria-label={disabled ? t("app.menu.locked") : t("app.menu.open")}
+        title={disabled ? t("app.menu.lockedTitle") : undefined}
+        onClick={() => {
+          if (!disabled) {
+            onOpenChange(!open);
+          }
+        }}
       >
-        {open ? (
+        {isOpen ? (
           <X className="h-4.5 w-4.5" aria-hidden="true" />
         ) : (
           <Menu className="h-4.5 w-4.5" aria-hidden="true" />
         )}
       </Button>
 
-      {open && (
+      {isOpen && (
         <>
           <div
             className="app-utility-sheet-overlay"
@@ -94,6 +103,7 @@ export function AppUtilityMenu({
                   type="button"
                   variant="outline"
                   className="app-utility-action"
+                  disabled={disabled}
                   onClick={() => {
                     onOpenChange(false);
                     onOpenGuide();
@@ -129,6 +139,7 @@ export function AppUtilityMenu({
                 type="button"
                 variant="outline"
                 className="app-utility-action"
+                disabled={disabled}
                 onClick={onOpenFeedbackPage}
               >
                 <MessageSquareMore className="h-4.5 w-4.5" aria-hidden="true" />

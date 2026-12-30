@@ -70,10 +70,49 @@ public struct UploadFeatureView: View {
                     .frame(maxWidth: .infinity)
 
                 if let errorMessage = model.errorMessage {
-                    Label(errorMessage, systemImage: "exclamationmark.circle")
+                    HStack(alignment: .top, spacing: PicsewSpacing.small.value) {
+                        Image(systemName: "exclamationmark.circle.fill")
+                            .font(PicsewTypography.supporting)
+                            .foregroundStyle(PicsewPalette.error)
+                            .accessibilityHidden(true)
+
+                        VStack(alignment: .leading, spacing: PicsewSpacing.micro.value) {
+                            Text(errorMessage)
+                                .font(PicsewTypography.supporting.weight(.semibold))
+                                .foregroundStyle(PicsewPalette.error)
+                                .fixedSize(horizontal: false, vertical: true)
+
+                            if let failureGuidance = model.failureGuidance {
+                                Text(failureGuidance)
+                                    .font(PicsewTypography.caption)
+                                    .foregroundStyle(PicsewPalette.ink)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(PicsewSpacing.medium.value)
+                    .background(
+                        RoundedRectangle(
+                            cornerRadius: PicsewCornerRadius.small.rawValue,
+                            style: .continuous
+                        )
+                        .fill(PicsewPalette.errorSubtle)
+                    )
+                    .overlay(
+                        RoundedRectangle(
+                            cornerRadius: PicsewCornerRadius.small.rawValue,
+                            style: .continuous
+                        )
+                        .stroke(PicsewPalette.error.opacity(0.28), lineWidth: 1)
+                    )
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("upload.errorMessage")
+                } else if let statusMessage = model.statusMessage {
+                    Label(statusMessage, systemImage: "info.circle")
                         .font(PicsewTypography.supporting)
-                        .foregroundStyle(PicsewPalette.ink)
-                        .accessibilityIdentifier("upload.errorMessage")
+                        .foregroundStyle(PicsewPalette.mutedInk)
+                        .accessibilityIdentifier("upload.statusMessage")
                 }
             }
             .padding(.bottom, PicsewSpacing.medium.value)
@@ -95,6 +134,8 @@ public struct UploadFeatureView: View {
             case .success(let urls):
                 handleImportedFileURLs(urls, append: shouldAppend)
             case .failure(let error):
+                model.failureCode = nil
+                model.failureGuidance = nil
                 model.errorMessage = error.localizedDescription
             }
         }
@@ -256,6 +297,8 @@ public struct UploadFeatureView: View {
         }
 
         if !videoURLs.isEmpty && !imageURLs.isEmpty {
+            model.failureCode = nil
+            model.failureGuidance = nil
             model.errorMessage = "Choose either one scrolling video or multiple screenshots, not both together."
             return
         }
@@ -273,12 +316,16 @@ public struct UploadFeatureView: View {
             Task {
                 await model.importPickedImages(from: imageURLs, append: append)
                 if unsupportedCount > 0 && model.errorMessage == nil {
+                    model.failureCode = nil
+                    model.failureGuidance = nil
                     model.errorMessage = "Unsupported files were skipped. Use MP4/MOV video or PNG, JPEG, and WebP screenshots."
                 }
             }
             return
         }
 
+        model.failureCode = nil
+        model.failureGuidance = nil
         model.errorMessage = "Unsupported files were skipped. Use MP4/MOV video or PNG, JPEG, and WebP screenshots."
     }
 
@@ -293,6 +340,8 @@ public struct UploadFeatureView: View {
         }
 
         if !videoItems.isEmpty && !imageItems.isEmpty {
+            model.failureCode = nil
+            model.failureGuidance = nil
             model.errorMessage = "Choose either one scrolling video or multiple screenshots, not both together."
             return
         }
@@ -302,12 +351,16 @@ public struct UploadFeatureView: View {
                 let importedMovie = try await videoItem.loadTransferable(type: ImportedMovieFile.self)
                 guard !Task.isCancelled else { return }
                 guard let importedMovie else {
+                    model.failureCode = nil
+                    model.failureGuidance = nil
                     model.errorMessage = "This video could not be imported. Try another video or Files."
                     return
                 }
                 await model.importPickedVideo(from: importedMovie.url)
             } catch {
                 guard !Task.isCancelled else { return }
+                model.failureCode = nil
+                model.failureGuidance = nil
                 model.errorMessage = error.localizedDescription
             }
             return
@@ -324,12 +377,16 @@ public struct UploadFeatureView: View {
                 }
                 guard !Task.isCancelled else { return }
                 guard !importedURLs.isEmpty else {
+                    model.failureCode = nil
+                    model.failureGuidance = nil
                     model.errorMessage = "These screenshots could not be imported. Try again or use Files."
                     return
                 }
                 await model.importPickedImages(from: importedURLs, append: append)
             } catch {
                 guard !Task.isCancelled else { return }
+                model.failureCode = nil
+                model.failureGuidance = nil
                 model.errorMessage = error.localizedDescription
             }
         }

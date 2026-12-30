@@ -29,7 +29,13 @@ export type TaskErrorCode =
   | "processing_failed"
   | "empty_output"
   | "export_failed"
-  | "resources_unavailable";
+  | "resources_unavailable"
+  | "insufficient_frames"
+  | "no_scrolling_motion"
+  | "no_usable_keyframes"
+  | "unreliable_overlap"
+  | "media_decode_failed"
+  | "unexpected_stitching_failure";
 export type ExportMethod = "download" | "share";
 
 const fileSizes = [10, 25, 50, 100, 250, 500];
@@ -113,6 +119,12 @@ const enumParams: Record<string, readonly string[]> = {
     "empty_output",
     "export_failed",
     "resources_unavailable",
+    "insufficient_frames",
+    "no_scrolling_motion",
+    "no_usable_keyframes",
+    "unreliable_overlap",
+    "media_decode_failed",
+    "unexpected_stitching_failure",
   ],
   task_stage: ["import", "generate", "export"],
   export_method: ["download", "share"],

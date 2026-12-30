@@ -51,6 +51,12 @@ describe("analytics privacy boundary", () => {
         task_stage: "generate",
       }),
     ).toEqual({ error_code: "processing_failed", task_stage: "generate" });
+    expect(
+      sanitizeAnalyticsParams({
+        error_code: "no_scrolling_motion",
+        task_stage: "generate",
+      }),
+    ).toEqual({ error_code: "no_scrolling_motion", task_stage: "generate" });
   });
   it("limits timing numbers and handles non-finite values", () => {
     expect(

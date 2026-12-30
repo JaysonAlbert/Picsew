@@ -43,20 +43,22 @@ public struct PicsewRootView: View {
         }
     }
 
-    private var shellAction: PicsewShellAction {
-        if model.route == .preview {
-            PicsewShellAction(systemImage: "chevron.left", accessibilityLabel: "New Capture") {
+    private var shellAction: PicsewShellAction? {
+        if model.route == .processing {
+            return nil
+        } else if model.route == .preview {
+            return PicsewShellAction(systemImage: "chevron.left", accessibilityLabel: "New Capture") {
                 model.clearSelection()
             }
         } else if model.route == .feedback {
-            PicsewShellAction(
+            return PicsewShellAction(
                 systemImage: "chevron.left",
                 accessibilityLabel: "Back"
             ) {
                 model.returnToUpload()
             }
         } else {
-            PicsewShellAction(
+            return PicsewShellAction(
                 systemImage: "bubble.left.and.text.bubble.right",
                 accessibilityLabel: "Feedback"
             ) {

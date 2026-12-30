@@ -141,7 +141,7 @@ it("seeks each selected time only once after analysis", async () => {
 it("discards partial output when replay disagrees with the trajectory", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   const result = await run(steps(16), false, false, true);
-  expect(result.status).toBe("processing_failed");
+  expect(result.status).toBe("unreliable_overlap");
   expect(result.logs.join("\n")).toContain("Unverified full-resolution seam");
   expect(result.output).toBeUndefined();
 });
@@ -466,18 +466,18 @@ it("detects and removes a floating control when a terminal system sheet covers t
 it("reports structured failure reasons for periodic, missing-overlap, and seam failures", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   const periodic = await runScenario(steps(64), { periodic: true });
-  expect(periodic.status).toBe("processing_failed");
+  expect(periodic.status).toBe("unreliable_overlap");
   expect(periodic.failureReason).toBe("ambiguous_periodic_content");
 
   const gap = await runScenario(
     steps(16).map((y, i) => (i > 7 ? y + 320 : y)),
     { discrete: true },
   );
-  expect(gap.status).toBe("processing_failed");
+  expect(gap.status).toBe("unreliable_overlap");
   expect(gap.failureReason).toBe("unverified_overlap");
 
   const seam = await runScenario(steps(16), { corruptReplay: true });
-  expect(seam.status).toBe("processing_failed");
+  expect(seam.status).toBe("unreliable_overlap");
   expect(seam.failureReason).toBe("seam_verification_failed");
 }, 30000);
 

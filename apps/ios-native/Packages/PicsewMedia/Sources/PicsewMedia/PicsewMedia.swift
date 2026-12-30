@@ -272,8 +272,10 @@ public struct PicsewMediaAnalyzer: Sendable {
         from url: URL,
         request: PicsewFrameExtractionRequest = .referenceBaseline
     ) async throws -> PicsewVideoMetadata {
+        try Task.checkCancellation()
         let asset = AVURLAsset(url: url)
         let duration = try await asset.load(.duration)
+        try Task.checkCancellation()
         let videoTrack = try await loadVideoTrack(from: asset)
         let naturalSize = try await videoTrack.load(.naturalSize)
         let preferredTransform = try await videoTrack.load(.preferredTransform)

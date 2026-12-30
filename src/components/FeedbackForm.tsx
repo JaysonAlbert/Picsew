@@ -65,7 +65,9 @@ export function FeedbackForm({
   cancelClassName = "",
 }: FeedbackFormProps) {
   const { t, i18n } = useTranslation();
-  const [category, setCategory] = useState<FeedbackCategory>(DEFAULT_CATEGORY);
+  const [category, setCategory] = useState<FeedbackCategory>(
+    lastProcessingError ? "processing_failure" : DEFAULT_CATEGORY,
+  );
   const [stage, setStage] = useState<FeedbackStage>(
     getDefaultFeedbackStage(currentStep),
   );
@@ -85,7 +87,7 @@ export function FeedbackForm({
   );
 
   const resetForm = (preserveMessages = false) => {
-    setCategory(DEFAULT_CATEGORY);
+    setCategory(lastProcessingError ? "processing_failure" : DEFAULT_CATEGORY);
     setStage(getDefaultFeedbackStage(currentStep));
     setSeverity(DEFAULT_SEVERITY);
     setEmail("");

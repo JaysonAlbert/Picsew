@@ -96,6 +96,8 @@ public enum PicsewPalette {
     public static let progressTrack = accentSubtle
     public static let accentWarm = accentSecondary
     public static let success = adaptive(light: 0x167252, dark: 0x70D9B0)
+    public static let error = adaptive(light: 0xB3261E, dark: 0xFFB4AB)
+    public static let errorSubtle = adaptive(light: 0xFCEEEE, dark: 0x3D1A20)
     public static let border = adaptive(light: 0xD6DFEF, dark: 0x34445F)
 #if os(iOS)
     public static let canvasUIColor = adaptiveUIColor(light: 0xF3F6FC, dark: 0x080F20)

@@ -858,6 +858,7 @@ test("static screenshots: select, reorder, recover from width mismatch, and stit
 
   await expect(page.getByTestId("screenshot-strip")).toBeVisible();
   await expect(page.getByText("3 screenshots selected")).toBeVisible();
+
   const create = page.getByRole("button", {
     name: "Create screenshot",
     exact: true,
@@ -912,4 +913,150 @@ test("static screenshots: select, reorder, recover from width mismatch, and stit
   await page.screenshot({
     path: testInfo.outputPath("screenshots-preview.png"),
   });
+});
+
+test("typed stitching failure shows inline recovery banner, opens feedback with logs, and clears on reset", async ({
+  page,
+}, testInfo) => {
+  await prepareJourney(page);
+  await page.route("**/src/lib/picsew.ts*", (route) =>
+    route.fulfill({
+      contentType: "application/javascript",
+      body: `export async function processVideo(video, log) {
+        log("Extracting frames using seek method...");
+        log("No consistent scrolling window detected.");
+        return "no_scrolling_motion";
+      }`,
+    }),
+  );
+  await page.setViewportSize({ width: 1280, height: 860 });
+  await page.goto("/");
+  await selectRecording(page);
+  await page
+    .getByRole("button", { name: "Create screenshot", exact: true })
+    .click();
+
+  const banner = page.getByTestId("upload-error-banner");
+  await expect(banner).toBeVisible();
+  await expect(banner).toHaveAttribute(
+    "data-failure-code",
+    "no_scrolling_motion",
+  );
+  await expect(banner).toContainText("No scrolling motion detected");
+  await expect(banner).toContainText(
+    "Record a steady vertical scroll with visible overlap, then try again.",
+  );
+  await expect(
+    page.getByText("weekend-recording.mov", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Try again", exact: true }),
+  ).toBeEnabled();
+  await page.screenshot({
+    path: testInfo.outputPath("typed-error-banner-light.png"),
+  });
+
+  await page.getByTestId("upload-report-issue").click();
+  const feedbackPage = page.getByTestId("feedback-page");
+  await expect(feedbackPage).toBeVisible();
+  await expect(feedbackPage).toContainText("Logs: 2");
+  await expect(feedbackPage.getByLabel("Error details")).toHaveValue(
+    /no_scrolling_motion/,
+  );
+
+  await page.getByRole("button", { name: "Back" }).click();
+  await expect(banner).toBeVisible();
+  await page.getByRole("button", { name: "Switch to dark mode" }).click();
+  await page.screenshot({
+    path: testInfo.outputPath("typed-error-banner-dark.png"),
+  });
+  await page.getByRole("button", { name: "Clear selection" }).click();
+  await expect(page.getByTestId("upload-error-banner")).toHaveCount(0);
+});
+
+test("cancelling active processing locks menu, aborts cleanly, and allows retry", async ({
+  page,
+}, testInfo) => {
+  await prepareJourney(page);
+  await page.route("**/src/lib/picsew.ts*", (route) =>
+    route.fulfill({
+      contentType: "application/javascript",
+      body: `
+        let calls = 0;
+        export async function processVideo(video, log, canvas, progress, algorithm, onFailureReason, signal) {
+          calls += 1;
+          if (calls === 1) {
+            progress(42);
+            return await new Promise((resolve, reject) => {
+              const onAbort = () => {
+                // Emit a stale progress update right after abort to verify suppression
+                progress(96);
+                reject(new DOMException("Processing cancelled", "AbortError"));
+              };
+              if (signal?.aborted) {
+                onAbort();
+                return;
+              }
+              signal?.addEventListener("abort", onAbort, { once: true });
+            });
+          }
+          progress(64);
+          await new Promise((resolve) => setTimeout(resolve, 150));
+          canvas.width = 720;
+          canvas.height = 1800;
+          const ctx = canvas.getContext("2d");
+          ctx.fillStyle = "#fff";
+          ctx.fillRect(0, 0, 720, 1800);
+          progress(100);
+          return "success";
+        }
+      `,
+    }),
+  );
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/");
+  await selectRecording(page);
+
+  const create = page.getByRole("button", {
+    name: "Create screenshot",
+    exact: true,
+  });
+  await expect(create).toBeEnabled();
+  await create.click();
+
+  await expect(page.getByRole("progressbar")).toHaveAttribute(
+    "aria-valuenow",
+    "42",
+  );
+  // Secondary navigation menu is locked while stitching runs
+  const lockedMenu = page.getByRole("button", {
+    name: "Menu locked while stitching",
+  });
+  await expect(lockedMenu).toBeDisabled();
+  await expect(
+    page.getByRole("button", { name: /Switch to (dark|light) mode/ }),
+  ).toBeEnabled();
+
+  await page.screenshot({
+    path: testInfo.outputPath("processing-cancel-desktop.png"),
+  });
+
+  // One-click cancel returns to upload with video kept and no error banner
+  await page.getByTestId("processing-cancel-button").click();
+  await expect(create).toBeEnabled();
+  await expect(
+    page.getByText("weekend-recording.mov", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Stitching cancelled. Your recording is still selected."),
+  ).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Open menu" })).toBeEnabled();
+
+  // Retrying processing on the still-selected video succeeds
+  await create.click();
+  await expect(
+    page.getByRole("heading", { name: "Your screenshot" }),
+  ).toBeVisible();
 });

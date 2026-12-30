@@ -39,6 +39,27 @@ func pipelineReturnsStitchedSampleVideoResult() async throws {
     #expect(result.stitchedImage.pixels.count == result.stitchedImage.bytesPerRow * result.stitchedImage.height)
 }
 
+@Test("native app pipeline stops cooperatively when its task is cancelled")
+func pipelineRespectsTaskCancellation() async throws {
+    let pipeline = PicsewNativeAppPipeline()
+    let url = try sampleVideoURL()
+    let recorder = StageRecorder()
+
+    let task = Task {
+        try await pipeline.run(videoURL: url) { progress in
+            recorder.append(progress.stage)
+        }
+    }
+    task.cancel()
+
+    do {
+        _ = try await task.value
+        Issue.record("Expected pipeline.run to throw CancellationError when task is cancelled.")
+    } catch is CancellationError {
+        #expect(recorder.stages().count < PicsewAppPipelineStage.allCases.count)
+    }
+}
+
 @Test("native app pipeline decodes each full-resolution keyframe only once")
 func pipelineDecodesEachFullResolutionKeyframeOnlyOnce() async throws {
     let recorder = DecodedKeyframeRecorder()

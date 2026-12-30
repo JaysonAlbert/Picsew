@@ -87,7 +87,63 @@ func shellReturnsToUploadOnFailure() async throws {
 
     #expect(model.route == .upload)
     #expect(model.result == nil)
-    #expect(model.errorMessage == "Mock pipeline failure.")
+    #expect(model.failureCode == .unexpectedStitchingFailure)
+    #expect(model.errorMessage == "Couldn’t create a screenshot")
+    #expect(model.failureGuidance == "Try again or choose another recording.")
+}
+
+@Test("algorithm and media errors map to plain-language guidance without internal jargon")
+@MainActor
+func algorithmAndMediaErrorsMapToPlainLanguage() async {
+    let cases: [(any Error, PicsewStitchingFailureCode)] = [
+        (PicsewScrollingWindowError.noFrames, .insufficientFrames),
+        (PicsewScrollingWindowError.noConsistentMotion, .noScrollingMotion),
+        (PicsewScrollingWindowError.mismatchedFrameDimensions, .mediaDecodeFailed),
+        (PicsewKeyframeSelectionError.noFrames, .insufficientFrames),
+        (PicsewKeyframeSelectionError.invalidRefinedWindow, .noScrollingMotion),
+        (PicsewKeyframeSelectionError.mismatchedFrameDimensions, .mediaDecodeFailed),
+        (PicsewKeyframeFilteringError.invalidOutsideMask, .noUsableKeyframes),
+        (PicsewKeyframeFilteringError.mismatchedFrameDimensions, .mediaDecodeFailed),
+        (PicsewOffsetCalculationError.unreliableOverlap, .unreliableOverlap),
+        (PicsewOffsetCalculationError.noFrames, .noUsableKeyframes),
+        (PicsewStitchingError.noFrames, .noUsableKeyframes),
+        (PicsewStitchingError.invalidOffsetCount, .unexpectedStitchingFailure),
+        (PicsewMediaError.missingVideoTrack, .mediaDecodeFailed),
+        (PicsewMediaError.invalidImageContext, .mediaDecodeFailed),
+        (PicsewMediaError.failedToReadFrame(1.5), .mediaDecodeFailed),
+        (PicsewMediaError.invalidFrameIndex(4), .mediaDecodeFailed),
+    ]
+
+    let forbiddenTerms = [
+        "refined window",
+        "outside mask",
+        "low-resolution frames",
+        "grayscale rendering context",
+    ]
+
+    for (error, expectedCode) in cases {
+        let model = PicsewAppShellModel(
+            pipeline: MockErrorPipeline(error: error)
+        )
+        model.selectVideo(url: URL(fileURLWithPath: "/tmp/demo.mp4"))
+        await model.startProcessing()
+
+        #expect(model.route == .upload)
+        #expect(model.failureCode == expectedCode)
+        let title = model.errorMessage ?? ""
+        let guidance = model.failureGuidance ?? ""
+        #expect(!title.isEmpty)
+        #expect(!guidance.isEmpty)
+        let combined = "\(title) \(guidance)".lowercased()
+        for term in forbiddenTerms {
+            #expect(!combined.contains(term))
+        }
+
+        model.clearSelection()
+        #expect(model.failureCode == nil)
+        #expect(model.errorMessage == nil)
+        #expect(model.failureGuidance == nil)
+    }
 }
 
 @Test("stitched image preview adapter builds a cg image")
@@ -265,6 +321,17 @@ private struct MockFailurePipeline: PicsewAppPipelineRunning {
     }
 }
 
+private struct MockErrorPipeline: PicsewAppPipelineRunning {
+    let error: any Error
+
+    func run(
+        videoURL: URL,
+        onProgress: (@Sendable (PicsewAppPipelineProgress) -> Void)?
+    ) async throws -> PicsewAppPipelineResult {
+        throw error
+    }
+}
+
 private enum MockFixtures {
     static func makeResult() -> PicsewAppPipelineResult {
         PicsewAppPipelineResult(
@@ -408,5 +475,101 @@ func emptyUploadAutomationCompatibility() throws {
         #expect(model.route == .upload)
         #expect(model.selectedVideoURL == nil)
         #expect(model.canStartProcessing == false)
+    }
+}
+
+@Test("cancelling processing stops the active task, suppresses stale callbacks, and returns to upload without errors")
+@MainActor
+func cancelProcessingReturnsToUploadAndSuppressesStaleCallbacks() async throws {
+    let pipeline = CancellableMockPipeline()
+    let model = PicsewAppShellModel(pipeline: pipeline)
+    let videoURL = URL(fileURLWithPath: "/tmp/demo.mp4")
+
+    model.selectVideo(url: videoURL)
+    let runTask = Task {
+        await model.startProcessing()
+    }
+
+    await pipeline.waitUntilStarted()
+    #expect(model.route == .processing)
+    #expect(model.isRunning == true)
+
+    // Feedback navigation must stay locked while processing runs
+    model.showFeedback()
+    #expect(model.route == .processing)
+
+    model.cancelProcessing()
+    await runTask.value
+
+    // Allow any stale callback dispatched right after cancellation to settle on MainActor
+    await Task.yield()
+
+    #expect(await pipeline.didObserveCancellation() == true)
+    #expect(model.route == .upload)
+    #expect(model.isRunning == false)
+    #expect(model.isCancelling == false)
+    #expect(model.selectedVideoURL == videoURL)
+    #expect(model.canStartProcessing == true)
+    #expect(model.result == nil)
+    #expect(model.errorMessage == nil)
+    #expect(model.statusMessage == "Stitching cancelled. Your recording is still selected.")
+    #expect(model.progress == nil)
+    #expect(model.progressHistory.isEmpty)
+}
+
+private actor CancellableMockPipeline: PicsewAppPipelineRunning {
+    private var started = false
+    private var cancelled = false
+    private var startWaiters: [CheckedContinuation<Void, Never>] = []
+
+    func waitUntilStarted() async {
+        if started { return }
+        await withCheckedContinuation { continuation in
+            startWaiters.append(continuation)
+        }
+    }
+
+    func didObserveCancellation() -> Bool {
+        cancelled
+    }
+
+    private func markStarted() {
+        started = true
+        let waiters = startWaiters
+        startWaiters = []
+        waiters.forEach { $0.resume() }
+    }
+
+    private func markCancelled() {
+        cancelled = true
+    }
+
+    nonisolated func run(
+        videoURL: URL,
+        onProgress: (@Sendable (PicsewAppPipelineProgress) -> Void)?
+    ) async throws -> PicsewAppPipelineResult {
+        onProgress?(
+            PicsewAppPipelineProgress(
+                stage: .metadataLoaded,
+                completedStages: 1,
+                totalStages: PicsewAppPipelineStage.allCases.count
+            )
+        )
+        await markStarted()
+
+        while !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+
+        await markCancelled()
+        // Emit a stale progress callback after cancellation to verify suppression
+        onProgress?(
+            PicsewAppPipelineProgress(
+                stage: .stitchedImageReady,
+                completedStages: PicsewAppPipelineStage.allCases.count,
+                totalStages: PicsewAppPipelineStage.allCases.count
+            )
+        )
+        throw CancellationError()
     }
 }

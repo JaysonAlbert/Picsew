@@ -17,6 +17,8 @@
     },
     "menu": {
       "open": "打开菜单",
+      "locked": "拼接过程中菜单已锁定",
+      "lockedTitle": "拼接运行期间暂不支持切换导航",
       "title": "工具菜单",
       "description": "反馈、外观、语言和使用说明都在这里。",
       "guide": "查看使用说明"
@@ -166,6 +168,33 @@
       "recording": "请选择另一段浏览器可以播放的录屏。",
       "engine": "截图引擎加载失败。请重新加载页面，再重新选择文件。",
       "generation": "无法生成长截图。请重试，或更换文件。",
+      "reportIssue": "反馈问题",
+      "causes": {
+        "insufficient_frames": {
+          "title": "录屏时间太短",
+          "guidance": "请录制稍长一点的滚动过程，确保有足够画面用于拼接，然后再试。"
+        },
+        "no_scrolling_motion": {
+          "title": "未检测到滚动画面",
+          "guidance": "请平稳地上下滚动并保留重叠内容，重新录制后再试。"
+        },
+        "no_usable_keyframes": {
+          "title": "未找到可用于拼接的清晰画面",
+          "guidance": "滚动时请保持页面稳定，避免弹窗或遮挡物盖住内容，然后再试。"
+        },
+        "unreliable_overlap": {
+          "title": "滚动过快，无法对齐画面",
+          "guidance": "请放慢滚动速度，让前后画面保留清晰的重叠区域，然后再试。"
+        },
+        "media_decode_failed": {
+          "title": "无法读取该录屏的画面",
+          "guidance": "请重新录制或转换为标准的 MP4 / MOV 视频后再试。"
+        },
+        "unexpected_stitching_failure": {
+          "title": "无法生成长截图",
+          "guidance": "请重试、换一段录屏，或附带日志反馈问题。"
+        }
+      },
       "reasons": {
         "no_scrolling_area": "未检测到明显的滚动区域，请确保录屏包含连续的页面滚动。",
         "unverified_overlap": "滚动过快或存在大段跳转，无法确认画面连续性。请放慢速度重录。",
@@ -242,7 +271,10 @@
       "stitch": "拼接长截图"
     },
     "waitMessage": "请稍候，处理时间会受到视频长度和内容复杂度影响。",
-    "keepOpen": "生成过程中请保持当前页面开启。"
+    "keepOpen": "生成过程中请保持当前页面开启。",
+    "cancel": "取消",
+    "cancelling": "正在取消…",
+    "cancelled": "已取消拼接，当前录屏仍保留。"
   },
   "preview": {
     "complete": {

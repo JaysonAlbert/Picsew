@@ -31,6 +31,16 @@ public struct ProcessingFeatureView: View {
                             .foregroundStyle(PicsewPalette.mutedInk)
                             .multilineTextAlignment(.center)
                             .frame(maxWidth: .infinity)
+
+                        Button {
+                            model.cancelProcessing()
+                        } label: {
+                            Text(model.isCancelling ? "Cancelling…" : "Cancel")
+                                .frame(minWidth: 120)
+                        }
+                        .buttonStyle(PicsewButtonStyle(.secondary))
+                        .disabled(model.isCancelling)
+                        .accessibilityIdentifier("processing.cancel")
                     }
                     .accessibilityIdentifier("processing.stage.card")
 
