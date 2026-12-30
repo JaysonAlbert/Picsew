@@ -22,7 +22,15 @@ import {
   scaleRect,
   type ProcessingFailureReason,
 } from "./picsew-utils";
+import {
+  StitchingError,
+  mapProcessingFailureReasonToCode,
+  type ProcessVideoResult,
+  type StitchingFailureCode,
+} from "./stitching-errors";
 import type { FrameSource, StitchedFrame } from "./frame-source";
+
+export type { ProcessVideoResult, StitchingFailureCode };
 
 const FRAME_RATE = 6; // frames per second
 /** Avoid thousands of video seeks on long recordings (file size does not imply short duration). */
@@ -67,7 +75,12 @@ const seekTo = (video: HTMLVideoElement, time: number): Promise<void> => {
   return new Promise((resolve, reject) => {
     // Set a timeout in case 'seeked' never fires
     const timeoutId = setTimeout(() => {
-      reject(new Error(`Video seek to ${time}s timed out.`));
+      reject(
+        new StitchingError(
+          "media_decode_failed",
+          `Video seek to ${time}s timed out.`,
+        ),
+      );
     }, 5000); // 5-second timeout per seek
 
     const onSeeked = () => {
@@ -81,7 +94,12 @@ const seekTo = (video: HTMLVideoElement, time: number): Promise<void> => {
       clearTimeout(timeoutId);
       video.removeEventListener("seeked", onSeeked);
       video.removeEventListener("error", onError);
-      reject(new Error(`Failed to seek video. Error: ${e.type}`));
+      reject(
+        new StitchingError(
+          "media_decode_failed",
+          `Failed to seek video. Error: ${e.type}`,
+        ),
+      );
     };
 
     // Add event listeners *before* setting currentTime
@@ -113,7 +131,10 @@ async function readVideoFrame(
     for (let i = 3; i < pixels.data.length; i += 4)
       if (pixels.data[i]) return pixels;
   }
-  throw new Error(`Could not decode video pixels at ${time}s.`);
+  throw new StitchingError(
+    "media_decode_failed",
+    `Could not decode video pixels at ${time}s.`,
+  );
 }
 
 export async function createBrowserVideoFrameSource(
@@ -121,11 +142,23 @@ export async function createBrowserVideoFrameSource(
   addLog: (message: string) => void,
 ): Promise<FrameSource> {
   // Ensure video metadata is loaded before we do anything
-  if (videoElement.readyState < HTMLMediaElement.HAVE_METADATA) {
+  const haveMetadataState =
+    typeof HTMLMediaElement !== "undefined"
+      ? HTMLMediaElement.HAVE_METADATA
+      : 1;
+  if (
+    typeof videoElement.readyState === "number" &&
+    videoElement.readyState < haveMetadataState
+  ) {
     addLog("Waiting for video metadata...");
     await new Promise<void>((resolve, reject) => {
       const timeout = setTimeout(() => {
-        reject(new Error("Video metadata load timeout"));
+        reject(
+          new StitchingError(
+            "media_decode_failed",
+            "Video metadata load timeout",
+          ),
+        );
       }, 30000); // 30 second timeout
 
       videoElement.addEventListener(
@@ -140,7 +173,12 @@ export async function createBrowserVideoFrameSource(
         "error",
         () => {
           clearTimeout(timeout);
-          reject(new Error("Failed to load video metadata"));
+          reject(
+            new StitchingError(
+              "media_decode_failed",
+              "Failed to load video metadata",
+            ),
+          );
         },
         { once: true },
       );
@@ -155,14 +193,31 @@ export async function createBrowserVideoFrameSource(
   }
 
   // Create the off-screen canvas once and resize per requested dimensions.
-  const canvas = document.createElement("canvas");
-  const context = canvas.getContext("2d", { willReadFrequently: true });
-  if (!context) {
-    throw new Error("Could not get 2D context");
+  let canvas: HTMLCanvasElement | null = null;
+  let context: CanvasRenderingContext2D | null = null;
+  const ensureContext = () => {
+    if (canvas && context) return { canvas, context };
+    if (typeof document === "undefined") {
+      throw new StitchingError(
+        "media_decode_failed",
+        "Could not get 2D context",
+      );
+    }
+    canvas = document.createElement("canvas");
+    context = canvas.getContext("2d", { willReadFrequently: true });
+    if (!context) {
+      throw new StitchingError(
+        "media_decode_failed",
+        "Could not get 2D context",
+      );
+    }
+    canvas.width = videoElement.videoWidth;
+    canvas.height = videoElement.videoHeight;
+    return { canvas, context };
+  };
+  if (typeof document !== "undefined") {
+    ensureContext();
   }
-
-  canvas.width = videoElement.videoWidth;
-  canvas.height = videoElement.videoHeight;
 
   // We must mute and pause the video, as we are controlling it manually
   videoElement.muted = true;
@@ -173,11 +228,18 @@ export async function createBrowserVideoFrameSource(
     height: videoElement.videoHeight,
     duration: videoElement.duration,
     async readFrameRgba(timeSeconds: number, width: number, height: number) {
-      if (canvas.width !== width) canvas.width = width;
-      if (canvas.height !== height) canvas.height = height;
+      const target = ensureContext();
+      if (target.canvas.width !== width) target.canvas.width = width;
+      if (target.canvas.height !== height) target.canvas.height = height;
       videoElement.muted = true;
       videoElement.pause();
-      return readVideoFrame(videoElement, timeSeconds, context, width, height);
+      return readVideoFrame(
+        videoElement,
+        timeSeconds,
+        target.context,
+        width,
+        height,
+      );
     },
   };
 }
@@ -247,8 +309,10 @@ const extractFrames = async (
     const errorMessage = getErrorMessage(error, cv);
     addLog(`Frame extraction failed: ${errorMessage}`);
     console.error("Frame extraction error:", error);
-    // Return empty arrays to prevent downstream errors
-    throw new Error(errorMessage);
+    if (error instanceof StitchingError) {
+      throw error;
+    }
+    throw new StitchingError("media_decode_failed", errorMessage);
   }
 };
 
@@ -1186,7 +1250,7 @@ async function processTrajectory(
 ) {
   const { width: w, height: h, duration } = source;
   if (!Number.isFinite(duration) || duration <= 0 || !w || !h)
-    throw new Error("Missing video metadata");
+    throw new StitchingError("media_decode_failed", "Missing video metadata");
   const samples: Sample[] = [],
     all: Sample[] = [],
     rawControls: { time: number; mat: Mat }[] = [];
@@ -1240,11 +1304,19 @@ async function processTrajectory(
       samples.push(await read(time, true, keep.has(i)));
       progress(10 + (45 * (i + 1)) / times.length);
     }
-    if (!accumulator) return null;
+    if (!accumulator || samples.length < 2)
+      throw new StitchingError(
+        "insufficient_frames",
+        "Not enough frames to process.",
+      );
     const votes = accumulator;
     accumulator = undefined;
     const region = motionWindow(cv, votes, log);
-    if (!region) return null;
+    if (!region)
+      throw new StitchingError(
+        "no_scrolling_motion",
+        "No scrolling motion detected.",
+      );
     region.outsideMask.delete();
     const body = clampRectToFrame(region.refinedWindow, w, h);
     const { plan, cleanStartTime, cleanEndTime } = await trajectory(
@@ -1329,6 +1401,7 @@ async function stitchFrameSourceToMat(
     addLog: (message: string) => void;
     updateProgress: (progress: number) => void;
     onFailureReason?: (reason: ProcessingFailureReason) => void;
+    onFailureCode?: (code: StitchingFailureCode) => void;
   },
 ): Promise<Mat | null> {
   const {
@@ -1337,6 +1410,7 @@ async function stitchFrameSourceToMat(
     addLog,
     updateProgress,
     onFailureReason,
+    onFailureCode,
   } = options;
   let lowResGray: any[] = [];
   let outsideMask: any = null;
@@ -1352,6 +1426,7 @@ async function stitchFrameSourceToMat(
         useIosMemoryMode,
       );
       if (!stitchedImage) {
+        onFailureCode?.("no_usable_keyframes");
         onFailureReason?.("no_scrolling_area");
         return null;
       }
@@ -1365,6 +1440,7 @@ async function stitchFrameSourceToMat(
 
     if (lowResGray.length < 2) {
       addLog("Not enough frames to process.");
+      onFailureCode?.("insufficient_frames");
       onFailureReason?.("no_scrolling_area");
       return null;
     }
@@ -1372,6 +1448,7 @@ async function stitchFrameSourceToMat(
 
     const windowInfo = await findRefinedScrollingWindow(lowResGray, addLog);
     if (!windowInfo) {
+      onFailureCode?.("no_scrolling_motion");
       onFailureReason?.("no_scrolling_area");
       return null;
     }
@@ -1402,6 +1479,7 @@ async function stitchFrameSourceToMat(
 
     if (cleanKeyframeIndices.length === 0) {
       addLog("No keyframes after filtering.");
+      onFailureCode?.("no_usable_keyframes");
       onFailureReason?.("no_scrolling_area");
       return null;
     }
@@ -1419,6 +1497,7 @@ async function stitchFrameSourceToMat(
     updateProgress(95);
 
     if (!stitchedImage) {
+      onFailureCode?.("no_usable_keyframes");
       onFailureReason?.("no_scrolling_area");
       return null;
     }
@@ -1526,12 +1605,13 @@ export const processVideo = async (
   updateProgress: (progress: number) => void,
   algorithm: "v1" | "v2" = "v1",
   onFailureReason?: (reason: ProcessingFailureReason) => void,
-): Promise<"success" | "empty_output" | "processing_failed"> => {
+): Promise<ProcessVideoResult> => {
   addLog("Processing video with OpenCV.js");
   updateProgress(5);
 
   let stitchedImage: any = null;
   let source: FrameSource | null = null;
+  let failureCode: StitchingFailureCode | null = null;
 
   try {
     const cv = await getOpenCV();
@@ -1546,9 +1626,12 @@ export const processVideo = async (
       addLog,
       updateProgress,
       onFailureReason,
+      onFailureCode: (code) => {
+        failureCode = code;
+      },
     });
     if (!stitchedImage) {
-      return "empty_output";
+      return failureCode ?? "no_usable_keyframes";
     }
     cv.imshow(outputCanvas, stitchedImage);
     updateProgress(100);
@@ -1556,12 +1639,20 @@ export const processVideo = async (
   } catch (error) {
     const cv = await getOpenCV().catch(() => null);
     const errorMessage = getErrorMessage(error, cv);
-    onFailureReason?.(
-      error instanceof ProcessingError ? error.reason : "unknown",
-    );
     addLog(`Error processing video: ${errorMessage}`);
     console.error("Video processing error:", error);
-    return "processing_failed";
+    if (error instanceof StitchingError) {
+      onFailureReason?.(
+        error.code === "no_scrolling_motion" ? "no_scrolling_area" : "unknown",
+      );
+      return error.code;
+    }
+    if (error instanceof ProcessingError) {
+      onFailureReason?.(error.reason);
+      return mapProcessingFailureReasonToCode(error.reason);
+    }
+    onFailureReason?.("unknown");
+    return "unexpected_stitching_failure";
   } finally {
     // Ensure all resources are cleaned up
     try {

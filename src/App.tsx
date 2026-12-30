@@ -24,6 +24,10 @@ import {
   type VideoSelectionSource,
 } from "./lib/analytics-events";
 import { AnalyticsTask } from "./lib/analytics-task";
+import {
+  normalizeStitchingFailureCode,
+  type StitchingFailureCode,
+} from "./lib/stitching-errors";
 import SEO from "./components/SEO";
 import { Button } from "./components/ui/button";
 import {
@@ -95,6 +99,8 @@ export default function App() {
   const [lastProcessingError, setLastProcessingError] = useState<string | null>(
     null,
   );
+  const [lastFailureCode, setLastFailureCode] =
+    useState<StitchingFailureCode | null>(null);
   const [processingFailureReason, setProcessingFailureReason] =
     useState<ProcessingFailureReason | null>(null);
   const [isPickingNativeVideo, setIsPickingNativeVideo] = useState(false);
@@ -286,6 +292,7 @@ export default function App() {
     setVideoMetadata({});
     setVideoPreviewUrl(null);
     setLastProcessingError(null);
+    setLastFailureCode(null);
     setProcessingFailureReason(null);
     setProcessingLogs([]);
     setSelection(file ? { file, source } : null);
@@ -325,13 +332,16 @@ export default function App() {
     setProcessProgress(0);
     setProcessingLogs([]);
     setLastProcessingError(null);
+    setLastFailureCode(null);
     setProcessingFailureReason(null);
 
     let failureCode: TaskErrorCode = "processing_failed";
+    let resolvedFailureCode: StitchingFailureCode | null = null;
     let reportedReason: ProcessingFailureReason | null = null;
     try {
       if (!video || !canvas) {
         failureCode = "resources_unavailable";
+        resolvedFailureCode = "unexpected_stitching_failure";
         throw new Error("Video or canvas ref not available");
       }
       const addProcessingLog = (message: string) => {
@@ -356,19 +366,24 @@ export default function App() {
       );
       if (result !== "success") {
         failureCode = result;
-        throw new Error("Screenshot generation did not complete.");
+        resolvedFailureCode = normalizeStitchingFailureCode(result);
+        throw new Error(`Screenshot generation failed (${result}).`);
       }
       const exported = await exportCanvasToImageUrl(canvas);
       canvas.width = 0;
       canvas.height = 0;
       if (!exported) {
         failureCode = "empty_output";
+        resolvedFailureCode = "unexpected_stitching_failure";
         throw new Error("No screenshot was generated.");
       }
       task?.generated();
       replaceGeneratedImage(exported.url, exported.objectUrl);
       setCurrentStep("preview");
     } catch (error) {
+      setLastFailureCode(
+        resolvedFailureCode ?? normalizeStitchingFailureCode(failureCode),
+      );
       setProcessingFailureReason(reportedReason);
       setLastProcessingError(
         error instanceof Error ? error.message : String(error),
@@ -395,6 +410,7 @@ export default function App() {
     setVideoMetadata({});
     setProcessingLogs([]);
     setLastProcessingError(null);
+    setLastFailureCode(null);
     setProcessingFailureReason(null);
     if (videoRef.current) {
       videoRef.current.src = "";
@@ -622,8 +638,9 @@ export default function App() {
                 onStartProcessing={handleStartProcessing}
                 engineStatus={engineStatus}
                 recordingStatus={recordingStatus}
-                generationFailed={lastProcessingError !== null}
+                failureCode={lastFailureCode}
                 generationFailureReason={processingFailureReason}
+                onReportIssue={handleOpenFeedbackPage}
                 videoPickerRef={videoPickerRef}
                 onReload={() => window.location.reload()}
                 supportsNativeImport={canUseNativeVideoImport()}

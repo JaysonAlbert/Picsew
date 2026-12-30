@@ -712,3 +712,62 @@ test("precision studio fixes feedback buttons, anchored menu, theme toggle, and 
     .poll(async () => (await image.boundingBox())!.width)
     .toBeCloseTo(fitted!.width, 0);
 });
+
+test("typed stitching failure shows inline recovery banner, opens feedback with logs, and clears on reset", async ({
+  page,
+}, testInfo) => {
+  await prepareJourney(page);
+  await page.route("**/src/lib/picsew.ts*", (route) =>
+    route.fulfill({
+      contentType: "application/javascript",
+      body: `export async function processVideo(video, log) {
+        log("Extracting frames using seek method...");
+        log("No consistent scrolling window detected.");
+        return "no_scrolling_motion";
+      }`,
+    }),
+  );
+  await page.setViewportSize({ width: 1280, height: 860 });
+  await page.goto("/");
+  await selectRecording(page);
+  await page
+    .getByRole("button", { name: "Create screenshot", exact: true })
+    .click();
+
+  const banner = page.getByTestId("upload-error-banner");
+  await expect(banner).toBeVisible();
+  await expect(banner).toHaveAttribute(
+    "data-failure-code",
+    "no_scrolling_motion",
+  );
+  await expect(banner).toContainText("No scrolling motion detected");
+  await expect(banner).toContainText(
+    "Record a steady vertical scroll with visible overlap, then try again.",
+  );
+  await expect(
+    page.getByText("weekend-recording.mov", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Try again", exact: true }),
+  ).toBeEnabled();
+  await page.screenshot({
+    path: testInfo.outputPath("typed-error-banner-light.png"),
+  });
+
+  await page.getByTestId("upload-report-issue").click();
+  const feedbackPage = page.getByTestId("feedback-page");
+  await expect(feedbackPage).toBeVisible();
+  await expect(feedbackPage).toContainText("Logs: 2");
+  await expect(feedbackPage.getByLabel("Error details")).toHaveValue(
+    /no_scrolling_motion/,
+  );
+
+  await page.getByRole("button", { name: "Back" }).click();
+  await expect(banner).toBeVisible();
+  await page.getByRole("button", { name: "Switch to dark mode" }).click();
+  await page.screenshot({
+    path: testInfo.outputPath("typed-error-banner-dark.png"),
+  });
+  await page.getByRole("button", { name: "Clear selection" }).click();
+  await expect(page.getByTestId("upload-error-banner")).toHaveCount(0);
+});

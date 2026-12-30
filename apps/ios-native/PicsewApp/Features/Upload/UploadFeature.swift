@@ -60,10 +60,44 @@ public struct UploadFeatureView: View {
                     .frame(maxWidth: .infinity)
 
                 if let errorMessage = model.errorMessage {
-                    Label(errorMessage, systemImage: "exclamationmark.circle")
-                        .font(PicsewTypography.supporting)
-                        .foregroundStyle(PicsewPalette.ink)
-                        .accessibilityIdentifier("upload.errorMessage")
+                    HStack(alignment: .top, spacing: PicsewSpacing.small.value) {
+                        Image(systemName: "exclamationmark.circle.fill")
+                            .font(PicsewTypography.supporting)
+                            .foregroundStyle(PicsewPalette.error)
+                            .accessibilityHidden(true)
+
+                        VStack(alignment: .leading, spacing: PicsewSpacing.micro.value) {
+                            Text(errorMessage)
+                                .font(PicsewTypography.supporting.weight(.semibold))
+                                .foregroundStyle(PicsewPalette.error)
+                                .fixedSize(horizontal: false, vertical: true)
+
+                            if let failureGuidance = model.failureGuidance {
+                                Text(failureGuidance)
+                                    .font(PicsewTypography.caption)
+                                    .foregroundStyle(PicsewPalette.ink)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(PicsewSpacing.medium.value)
+                    .background(
+                        RoundedRectangle(
+                            cornerRadius: PicsewCornerRadius.small.rawValue,
+                            style: .continuous
+                        )
+                        .fill(PicsewPalette.errorSubtle)
+                    )
+                    .overlay(
+                        RoundedRectangle(
+                            cornerRadius: PicsewCornerRadius.small.rawValue,
+                            style: .continuous
+                        )
+                        .stroke(PicsewPalette.error.opacity(0.28), lineWidth: 1)
+                    )
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("upload.errorMessage")
                 }
             }
             .padding(.bottom, PicsewSpacing.medium.value)
@@ -85,6 +119,8 @@ public struct UploadFeatureView: View {
                     }
                 }
             case .failure(let error):
+                model.failureCode = nil
+                model.failureGuidance = nil
                 model.errorMessage = error.localizedDescription
             }
         }
@@ -95,12 +131,16 @@ public struct UploadFeatureView: View {
                 let importedMovie = try await photosPickerItem.loadTransferable(type: ImportedMovieFile.self)
                 guard !Task.isCancelled, photosPickerItem == self.photosPickerItem else { return }
                 guard let importedMovie else {
+                    model.failureCode = nil
+                    model.failureGuidance = nil
                     model.errorMessage = "This video could not be imported. Try another video or Files."
                     return
                 }
                 await model.importPickedVideo(from: importedMovie.url)
             } catch {
                 guard !Task.isCancelled else { return }
+                model.failureCode = nil
+                model.failureGuidance = nil
                 model.errorMessage = error.localizedDescription
             }
         }
