@@ -27,7 +27,7 @@ interface VideoUploadProps {
   videoMetadata?: VideoMetadata;
   onVideoSelect: (file: File | null, source?: VideoSelectionSource) => void;
   onStartProcessing: () => void;
-  engineStatus: "loading" | "ready" | "failed";
+  engineStatus: "idle" | "loading" | "ready" | "failed";
   recordingStatus: "checking" | "ready" | "unreadable";
   generationFailed?: boolean;
   generationFailureReason?: ProcessingFailureReason | null;

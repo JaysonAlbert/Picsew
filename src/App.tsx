@@ -85,8 +85,8 @@ export default function App() {
   const [processProgress, setProcessProgress] = useState(0);
   const [generatedImage, setGeneratedImage] = useState<string | null>(null);
   const [engineStatus, setEngineStatus] = useState<
-    "loading" | "ready" | "failed"
-  >("loading");
+    "idle" | "loading" | "ready" | "failed"
+  >("idle");
   const [recordingStatus, setRecordingStatus] = useState<
     "checking" | "ready" | "unreadable"
   >("checking");
@@ -109,6 +109,8 @@ export default function App() {
   const processingRef = useRef(false);
   const exportingRef = useRef(false);
   const generatedObjectUrlRef = useRef<string | null>(null);
+  const isMountedRef = useRef(true);
+  const openCVLoadPromiseRef = useRef<Promise<void> | null>(null);
 
   const replaceGeneratedImage = (
     url: string | null,
@@ -224,21 +226,35 @@ export default function App() {
   }, [selection]);
 
   useEffect(() => {
-    let active = true;
-    const loadOpenCV = async () => {
-      try {
-        await import("./lib/opencv").then((m) => m.getOpenCV());
-        if (active) setEngineStatus("ready");
-      } catch (error) {
-        if (active) setEngineStatus("failed");
-        console.error("Failed to load OpenCV:", error);
-      }
-    };
-    void loadOpenCV();
+    isMountedRef.current = true;
     return () => {
-      active = false;
+      isMountedRef.current = false;
     };
   }, []);
+
+  const ensureOpenCVLoaded = () => {
+    if (openCVLoadPromiseRef.current) {
+      return;
+    }
+    setEngineStatus("loading");
+    const loadPromise = import("./lib/opencv")
+      .then((m) => m.getOpenCV())
+      .then(
+        () => {
+          if (isMountedRef.current) {
+            setEngineStatus("ready");
+          }
+        },
+        (error) => {
+          openCVLoadPromiseRef.current = null;
+          if (isMountedRef.current) {
+            setEngineStatus("failed");
+          }
+          console.error("Failed to load OpenCV:", error);
+        },
+      );
+    openCVLoadPromiseRef.current = loadPromise;
+  };
 
   useEffect(() => {
     if (typeof window === "undefined") {
@@ -273,6 +289,9 @@ export default function App() {
     setProcessingFailureReason(null);
     setProcessingLogs([]);
     setSelection(file ? { file, source } : null);
+    if (file) {
+      ensureOpenCVLoaded();
+    }
   };
 
   const handleStartProcessing = async (): Promise<void> => {
