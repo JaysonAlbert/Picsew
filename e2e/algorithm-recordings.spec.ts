@@ -1,4 +1,6 @@
-import { test, expect, type Locator } from "@playwright/test";
+import { test, versions, startMeasurement } from "./video-comparison";
+import { verifyDocument } from "./document-coverage";
+import { expect, type Locator } from "@playwright/test";
 import { existsSync, writeFileSync } from "node:fs";
 import { recordingPath } from "./video-fixtures";
 
@@ -69,158 +71,171 @@ test.describe("existing real recording outputs [video]", () => {
     !runRecordings,
     "Opt in with PICSEW_VIDEO_E2E=1 and a codec-capable browser.",
   );
-  for (const fileName of [
-    ...Object.keys(documentSizes),
-    ...Object.keys(scrollSamples).filter((name) => !documentSizes[name]),
-  ]) {
-    const samples = scrollSamples[fileName];
-    const check = samples
-      ? "preserves continuous text through the footer"
-      : "preserves the measured document extent";
+  for (const version of versions)
+    for (const fileName of [
+      ...Object.keys(documentSizes),
+      ...Object.keys(scrollSamples).filter((name) => !documentSizes[name]),
+    ]) {
+      const samples = scrollSamples[fileName];
+      const check = samples
+        ? "preserves continuous text through the footer"
+        : "preserves the measured document extent";
 
-    test(`${fileName} ${check}`, async ({ page }, testInfo) => {
-      const videoPath = recordingPath(fileName);
-      testInfo.annotations.push({ type: "video", description: fileName });
-      await page.route("**/__recording_reference", (route) =>
-        route.fulfill({ path: videoPath }),
-      );
-      expect(
-        existsSync(videoPath),
-        `Required local recording missing: ${fileName}`,
-      ).toBe(true);
-      await page.addInitScript(() => {
-        localStorage.setItem("picsew:onboarding-seen:v1", "1");
-      });
-      await page.route("https://picsew.ibotcloud.top/**", (route) =>
-        route.fulfill({ status: 204, body: "" }),
-      );
-      const logs: string[] = [];
-      page.on("console", (message) => {
-        if (message.type() === "log") logs.push(message.text());
-      });
-      await page.goto("/");
-      await page.locator('input[type="file"]').setInputFiles(videoPath);
-      await expect(
-        page.getByRole("button", { name: "Create screenshot", exact: true }),
-      ).toBeEnabled({ timeout: 180_000 });
-      await page
-        .getByRole("button", { name: "Create screenshot", exact: true })
-        .click();
-      await expect(
-        page.getByRole("heading", { name: "Your screenshot" }),
-      ).toBeVisible({ timeout: 300_000 });
-      const result = page.getByRole("img", {
-        name: "Generated long screenshot",
-      });
-      await expect(result).toBeVisible();
-      const output = await result.evaluate(async (image, fileName) => {
-        const canvas = document.createElement("canvas");
-        canvas.width = canvas.height = 1;
-        const context = canvas.getContext("2d")!;
-        context.drawImage(image as HTMLImageElement, 0, 0, 1, 1);
-        let arrowRows: number[] = [];
-        if (fileName.endsWith("floating-arrow-2026-10-01.mp4")) {
-          // The original button's fixed position is measured in the input clip.
-          // Match its upper glyph too: a cropped duplicate is still a defect.
-          const source = document.createElement("video");
-          source.muted = true;
-          source.src = URL.createObjectURL(
-            await (await fetch("/__recording_reference")).blob(),
-          );
-          await new Promise<void>((resolve, reject) => {
-            source.onloadeddata = () => resolve();
-            source.onerror = () =>
-              reject(new Error("Cannot decode arrow oracle"));
+      test(`${version} ${fileName} ${check}`, async ({ page }, testInfo) => {
+        const videoPath = recordingPath(fileName);
+        testInfo.annotations.push({ type: version, description: fileName });
+        await page.route("**/__recording_reference", (route) =>
+          route.fulfill({ path: videoPath }),
+        );
+        expect(
+          existsSync(videoPath),
+          `Required local recording missing: ${fileName}`,
+        ).toBe(true);
+        await page.addInitScript(() => {
+          localStorage.setItem("picsew:onboarding-seen:v1", "1");
+        });
+        await page.route("https://picsew.ibotcloud.top/**", (route) =>
+          route.fulfill({ status: 204, body: "" }),
+        );
+        const logs: string[] = [];
+        page.on("console", (message) => {
+          if (message.type() === "log") logs.push(message.text());
+        });
+        await page.goto(version === "v2" ? "/?algorithm=v2" : "/");
+        await page.locator('input[type="file"]').setInputFiles(videoPath);
+        await expect(
+          page.getByRole("button", { name: "Create screenshot", exact: true }),
+        ).toBeEnabled({ timeout: 180_000 });
+        const finish = startMeasurement(page, version, fileName);
+        await page
+          .getByRole("button", { name: "Create screenshot", exact: true })
+          .click();
+        await expect(
+          page.getByRole("heading", { name: "Your screenshot" }),
+        ).toBeVisible({ timeout: 300_000 });
+        const result = page.getByRole("img", {
+          name: "Generated long screenshot",
+        });
+        await expect(result).toBeVisible();
+        finish();
+        const output = await result.evaluate(async (image, fileName) => {
+          const canvas = document.createElement("canvas");
+          canvas.width = canvas.height = 1;
+          const context = canvas.getContext("2d")!;
+          context.drawImage(image as HTMLImageElement, 0, 0, 1, 1);
+          let arrowRows: number[] = [];
+          if (fileName.endsWith("floating-arrow-2026-10-01.mp4")) {
+            // The original button's fixed position is measured in the input clip.
+            // Match its upper glyph too: a cropped duplicate is still a defect.
+            const source = document.createElement("video");
+            source.muted = true;
+            source.src = URL.createObjectURL(
+              await (await fetch("/__recording_reference")).blob(),
+            );
+            await new Promise<void>((resolve, reject) => {
+              source.onloadeddata = () => resolve();
+              source.onerror = () =>
+                reject(new Error("Cannot decode arrow oracle"));
+              source.load();
+            });
+            await new Promise<void>((resolve) => {
+              source.onseeked = () => resolve();
+              source.currentTime = 0.5;
+            });
+            const glyph = document.createElement("canvas");
+            glyph.width = 50;
+            glyph.height = 34;
+            const glyphContext = glyph.getContext("2d")!;
+            glyphContext.drawImage(source, 578, 2100, 50, 34, 0, 0, 50, 34);
+            const template = glyphContext.getImageData(0, 0, 50, 34).data;
+            const dark: number[] = [],
+              light: number[] = [];
+            for (let i = 0; i < 50 * 34; i++)
+              (template[i * 4]! < 60 ? dark : light).push(i);
+            if (dark.length < 200 || dark.length > 600)
+              throw new Error("Original arrow oracle is missing");
+            canvas.width = (image as HTMLImageElement).naturalWidth;
+            canvas.height = (image as HTMLImageElement).naturalHeight;
+            context.drawImage(image as HTMLImageElement, 0, 0);
+            const strip = context.getImageData(578, 0, 50, canvas.height).data;
+            const hits: number[] = [];
+            for (let y = 0; y <= canvas.height - 34; y++) {
+              const start = y * 50;
+              const blackMatches = dark.filter(
+                (i) => strip[(start + i) * 4]! < 60,
+              ).length;
+              const whiteErrors = light.filter(
+                (i) => strip[(start + i) * 4]! < 60,
+              ).length;
+              if (
+                blackMatches / dark.length > 0.92 &&
+                whiteErrors / light.length < 0.055
+              )
+                hits.push(y);
+            }
+            arrowRows = hits.filter((y, i) => i === 0 || y > hits[i - 1]! + 2);
+            URL.revokeObjectURL(source.src);
+            source.removeAttribute("src");
             source.load();
-          });
-          await new Promise<void>((resolve) => {
-            source.onseeked = () => resolve();
-            source.currentTime = 0.5;
-          });
-          const glyph = document.createElement("canvas");
-          glyph.width = 50;
-          glyph.height = 34;
-          const glyphContext = glyph.getContext("2d")!;
-          glyphContext.drawImage(source, 578, 2100, 50, 34, 0, 0, 50, 34);
-          const template = glyphContext.getImageData(0, 0, 50, 34).data;
-          const dark: number[] = [],
-            light: number[] = [];
-          for (let i = 0; i < 50 * 34; i++)
-            (template[i * 4]! < 60 ? dark : light).push(i);
-          if (dark.length < 200 || dark.length > 600)
-            throw new Error("Original arrow oracle is missing");
-          canvas.width = (image as HTMLImageElement).naturalWidth;
-          canvas.height = (image as HTMLImageElement).naturalHeight;
-          context.drawImage(image as HTMLImageElement, 0, 0);
-          const strip = context.getImageData(578, 0, 50, canvas.height).data;
-          const hits: number[] = [];
-          for (let y = 0; y <= canvas.height - 34; y++) {
-            const start = y * 50;
-            const blackMatches = dark.filter(
-              (i) => strip[(start + i) * 4]! < 60,
-            ).length;
-            const whiteErrors = light.filter(
-              (i) => strip[(start + i) * 4]! < 60,
-            ).length;
-            if (
-              blackMatches / dark.length > 0.92 &&
-              whiteErrors / light.length < 0.055
-            )
-              hits.push(y);
           }
-          arrowRows = hits.filter((y, i) => i === 0 || y > hits[i - 1]! + 2);
-          URL.revokeObjectURL(source.src);
-          source.removeAttribute("src");
-          source.load();
-        }
-        return {
-          arrowRows,
-          width: (image as HTMLImageElement).naturalWidth,
-          height: (image as HTMLImageElement).naturalHeight,
-          src: (image as HTMLImageElement).src,
-          hasPixels: context.getImageData(0, 0, 1, 1).data[3]! > 0,
-        };
-      }, fileName);
-      expect(output.hasPixels).toBe(true);
-      expect(output.width).toBeGreaterThan(100);
-      expect(output.height).toBeGreaterThan(100);
-      expect(
-        logs.filter((line) =>
-          /Error processing video|Frame extraction failed|Error: No/.test(line),
-        ),
-      ).toEqual([]);
-      writeFileSync(
-        testInfo.outputPath("stitched.png"),
-        Buffer.from(output.src.split(",")[1]!, "base64"),
-      );
-      writeFileSync(
-        testInfo.outputPath("diagnostics.json"),
-        JSON.stringify(
-          {
-            fileName,
-            width: output.width,
-            height: output.height,
-            arrowRows: output.arrowRows,
-            logs,
-          },
-          null,
-          2,
-        ),
-      );
-      const expected = documentSizes[fileName] ?? [
-        1206,
-        2622 + samples!.at(-1)![1],
-      ];
-      expect([output.width, output.height]).toEqual(expected);
-      await checkScrollSamples(result, samples);
-      // Only this source has a measured fixed-arrow oracle. Its final footer
-      // control lacks a clean source; repeated body controls must be absent.
-      expect(output.arrowRows).toHaveLength(
-        fileName.endsWith("floating-arrow-2026-10-01.mp4") ? 1 : 0,
-      );
-      expect(output.arrowRows.every((y) => y > output.height - 600)).toBe(true);
-    });
-  }
+          return {
+            arrowRows,
+            width: (image as HTMLImageElement).naturalWidth,
+            height: (image as HTMLImageElement).naturalHeight,
+            src: (image as HTMLImageElement).src,
+            hasPixels: context.getImageData(0, 0, 1, 1).data[3]! > 0,
+          };
+        }, fileName);
+        expect(output.hasPixels).toBe(true);
+        expect(output.width).toBeGreaterThan(100);
+        expect(output.height).toBeGreaterThan(100);
+        expect(
+          logs.filter((line) =>
+            /Error processing video|Frame extraction failed|Error: No/.test(
+              line,
+            ),
+          ),
+        ).toEqual([]);
+        writeFileSync(
+          testInfo.outputPath("stitched.png"),
+          Buffer.from(output.src.split(",")[1]!, "base64"),
+        );
+        writeFileSync(
+          testInfo.outputPath("diagnostics.json"),
+          JSON.stringify(
+            {
+              fileName,
+              width: output.width,
+              height: output.height,
+              arrowRows: output.arrowRows,
+              logs,
+            },
+            null,
+            2,
+          ),
+        );
+        const expected = documentSizes[fileName] ?? [
+          1206,
+          2622 + samples!.at(-1)![1],
+        ];
+        expect([output.width, output.height]).toEqual(expected);
+        expect(logs.includes("Web algorithm V2")).toBe(version === "v2");
+        await checkScrollSamples(result, samples);
+        const coverage = await verifyDocument(result, fileName);
+        writeFileSync(
+          testInfo.outputPath("coverage.json"),
+          JSON.stringify(coverage),
+        );
+        // Only this source has a measured fixed-arrow oracle. Its final footer
+        // control lacks a clean source; repeated body controls must be absent.
+        expect(output.arrowRows).toHaveLength(
+          fileName.endsWith("floating-arrow-2026-10-01.mp4") ? 1 : 0,
+        );
+        expect(output.arrowRows.every((y) => y > output.height - 600)).toBe(
+          true,
+        );
+      });
+    }
 });
 
 async function checkScrollSamples(
@@ -285,15 +300,13 @@ test("media orientation [video] decodes red above blue", async ({
   // eslint-disable-next-line playwright/no-skipped-test -- enabled by the required video gate
   test.skip(!runRecordings, "Requires an MP4-capable browser.");
   const file = "fixtures/media-orientation/red-top-blue-bottom.mp4";
-  testInfo.annotations.push({ type: "video", description: file });
+  testInfo.annotations.push({ type: "orientation", description: file });
   await page.goto("/");
-  const rows = await page.evaluate(async (file) => {
+  const verified = await page.evaluate(async (file) => {
     const video = document.createElement("video");
+    video.muted = true;
     await new Promise<void>((resolve, reject) => {
-      video.onloadedmetadata = () => {
-        video.currentTime = 0.5;
-      };
-      video.onseeked = () => resolve();
+      video.onloadeddata = () => resolve();
       video.onerror = () =>
         reject(new Error("Cannot decode orientation fixture"));
       video.src = "/" + file;
@@ -301,14 +314,29 @@ test("media orientation [video] decodes red above blue", async ({
     const canvas = document.createElement("canvas");
     canvas.width = video.videoWidth;
     canvas.height = video.videoHeight;
-    const ctx = canvas.getContext("2d")!;
-    ctx.drawImage(video, 0, 0);
-    return [0, canvas.height - 1].map((y) =>
-      Array.from(ctx.getImageData(0, y, 1, 1).data),
-    );
+    if (canvas.width !== 32 || canvas.height !== 48) return false;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
+    for (let frame = 0; frame < 6; frame++) {
+      await new Promise<void>((resolve) => {
+        video.onseeked = () => resolve();
+        video.currentTime = (frame + 0.5) / 6;
+      });
+      ctx.drawImage(video, 0, 0);
+      const data = ctx.getImageData(0, 0, 32, 48).data;
+      for (let i = 0; i < data.length; i += 4) {
+        const row = Math.floor(i / (32 * 4));
+        const red = row < 32;
+        const main = data[i + (red ? 0 : 2)]!;
+        const other = data[i + (red ? 2 : 0)]!;
+        // 4:2:0 decoding blends chroma on the two rows straddling the
+        // transition. The boundary must still be exactly at row 32.
+        const boundary = row === 31 || row === 32;
+        if (data[i + 1]! >= 30 || data[i + 3] !== 255) return false;
+        if (boundary ? main - other < 100 : main <= 220 || other >= 30)
+          return false;
+      }
+    }
+    return true;
   }, file);
-  expect(rows[0]![0]).toBeGreaterThan(220);
-  expect(rows[0]![2]).toBeLessThan(30);
-  expect(rows[1]![2]).toBeGreaterThan(220);
-  expect(rows[1]![0]).toBeLessThan(30);
+  expect(verified).toBe(true);
 });

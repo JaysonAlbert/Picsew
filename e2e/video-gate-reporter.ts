@@ -12,16 +12,23 @@ export default class VideoGateReporter implements Reporter {
     this.suite = suite;
   }
   onEnd(result: FullResult) {
-    const missing = retainedVideos();
+    const files = retainedVideos();
+    const missing = new Set(
+      [...files].flatMap((name) =>
+        name === "fixtures/media-orientation/red-top-blue-bottom.mp4"
+          ? ["orientation:" + name]
+          : ["v1:" + name, "v2:" + name],
+      ),
+    );
     const tests = this.suite.allTests();
-    const count = missing.size;
+    const count = files.size;
     for (const test of tests) {
       if (test.results.length !== 1 || test.results[0]?.status !== "passed") {
         console.error("Required video test did not pass:", test.title);
         return Promise.resolve({ status: "failed" as const });
       }
       for (const { type, description } of test.annotations) {
-        if (type === "video" && description) missing.delete(description);
+        if (description) missing.delete(type + ":" + description);
       }
     }
     if (missing.size || result.status !== "passed") {
