@@ -573,3 +573,35 @@ private actor CancellableMockPipeline: PicsewAppPipelineRunning {
         throw CancellationError()
     }
 }
+
+@Test("feedback GitHub link builder prefills title and body query items from typed text")
+func feedbackGitHubLinkBuilderPrefillsTypedText() throws {
+    let message = "Stitching clipped the bottom footer on iPhone 16 Pro.\nSteps: record Safari scrolling."
+    let draft = FeedbackGitHubIssueBuilder.build(from: message)
+
+    #expect(draft.wasTruncated == false)
+    #expect(draft.url.host == "github.com")
+    #expect(draft.url.path == "/JaysonAlbert/Picsew/issues/new")
+    #expect(draft.url.absoluteString.count <= FeedbackGitHubIssueBuilder.maxURLLength)
+
+    let components = try #require(URLComponents(url: draft.url, resolvingAgainstBaseURL: false))
+    let queryItems = components.queryItems ?? []
+    let title = queryItems.first(where: { $0.name == "title" })?.value
+    let body = queryItems.first(where: { $0.name == "body" })?.value
+
+    #expect(title == "[iOS Feedback] Stitching clipped the bottom footer on iPhone 16 Pro.")
+    #expect(body?.contains("Steps: record Safari scrolling.") == true)
+}
+
+@Test("feedback GitHub link builder truncates very long text under safe URL length limits")
+func feedbackGitHubLinkBuilderTruncatesLongText() throws {
+    let longMessage = String(repeating: "Scrolling seam mismatch on long chat thread. ", count: 300)
+    let draft = FeedbackGitHubIssueBuilder.build(from: longMessage)
+
+    #expect(draft.wasTruncated == true)
+    #expect(draft.url.absoluteString.count < 6_000)
+    #expect(draft.fullText.contains("Scrolling seam mismatch"))
+    let components = try #require(URLComponents(url: draft.url, resolvingAgainstBaseURL: false))
+    let body = components.queryItems?.first(where: { $0.name == "body" })?.value
+    #expect(body?.contains("Copy feedback") == true)
+}

@@ -72,14 +72,26 @@
     "description": "告诉我们哪里出了问题，或者什么功能会让 Picsew 更好用。",
     "page": {
       "kicker": "支持与反馈",
-      "description": "你可以提交问题、功能建议或处理失败信息。我们会结合附带的诊断信息持续改进 Picsew。",
+      "description": "提交问题、功能建议或处理失败信息，帮助我们持续改进 Picsew。",
       "back": "返回"
     },
     "submit": "提交",
     "submitting": "提交中...",
     "cancel": "取消",
+    "actions": {
+      "openGitHub": "在 GitHub 中打开",
+      "copyReport": "复制反馈内容",
+      "copied": "已复制",
+      "copyFailed": "无法自动复制，你仍可以直接在 GitHub 中打开。"
+    },
+    "github": {
+      "truncatedNotice": "由于链接长度限制，较长的日志已被截断。请点击“复制反馈内容”后粘贴完整日志。"
+    },
     "contextTitle": "将附带以下诊断信息",
     "contextMeta": "时长：{{duration}} 秒，分辨率：{{width}}x{{height}}，日志：{{logs}} 条",
+    "contextDuration": "时长：{{duration}} 秒",
+    "contextResolution": "分辨率：{{width}}×{{height}}",
+    "contextLogs": "日志：{{logs}} 条",
     "category": {
       "label": "反馈类型",
       "placeholder": "请选择反馈类型",
@@ -112,6 +124,9 @@
       "label": "希望新增的功能",
       "placeholder": "哪个功能最能帮到你？"
     },
+    "willingToTestBeta": {
+      "label": "我愿意参与此功能的测试版体验"
+    },
     "errorMessage": {
       "label": "错误详情",
       "placeholder": "粘贴错误信息或描述失败现象。"
@@ -124,9 +139,23 @@
       "label": "邮箱（可选）",
       "placeholder": "name@example.com"
     },
+    "validation": {
+      "messageMin": "请至少输入 {{min}} 个字符。",
+      "messageMax": "补充说明请控制在 {{max}} 个字符以内。",
+      "useCaseMin": "请至少输入 {{min}} 个字符。",
+      "useCaseMax": "使用场景请控制在 {{max}} 个字符以内。",
+      "requestedFeatureMin": "请至少输入 {{min}} 个字符。",
+      "requestedFeatureMax": "希望新增的功能请控制在 {{max}} 个字符以内。",
+      "errorMessageRequired": "请描述你遇到的错误详情。",
+      "errorMessageMax": "错误详情请控制在 {{max}} 个字符以内。",
+      "emailInvalid": "请输入有效的邮箱地址。",
+      "minCharactersHint": "至少 {{min}} 个字符",
+      "counter": "{{count}} / {{min}}",
+      "summary": "提交前请先完善标红的字段。"
+    },
     "success": {
       "remote": "感谢反馈，已成功提交。",
-      "localQueue": "反馈已保存在本地。接入后端接口后即可远程接收。"
+      "localQueue": "反馈草稿已保存在此设备上。你可以直接在 GitHub 中打开提交，或复制反馈内容发送给我们。"
     },
     "error": {
       "generic": "提交反馈时发生错误。"

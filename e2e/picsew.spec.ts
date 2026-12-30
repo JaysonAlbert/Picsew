@@ -304,6 +304,86 @@ test.describe("Picsew", () => {
     expect((dialogBox?.y ?? 0) + (dialogBox?.height ?? 0)).toBeGreaterThan(0);
   });
 
+  test("feedback form shows inline validation, hides empty diagnostics, requires explicit beta consent, and offers GitHub fallback", async ({
+    page,
+  }) => {
+    await mockAnalytics(page);
+    await page.addInitScript((storageKey) => {
+      window.localStorage.setItem(storageKey, "1");
+    }, onboardingStorageKey);
+    await page.goto("/");
+
+    await page.getByRole("button", { name: /open menu/i }).click();
+    await page.getByRole("button", { name: /feedback/i }).click();
+
+    const feedbackPage = page.getByTestId("feedback-page");
+    await expect(feedbackPage).toBeVisible();
+
+    // Empty diagnostics box must not appear before uploading a video
+    await expect(feedbackPage.getByTestId("feedback-diagnostics")).toHaveCount(
+      0,
+    );
+    await expect(feedbackPage).not.toContainText("Duration: -s");
+
+    // Submitting a 3-character message shows plain inline error and never raw JSON/ZodError
+    await feedbackPage.getByLabel("Details").fill("abc");
+    await expect(feedbackPage).toContainText("3 / 10");
+    await feedbackPage
+      .getByRole("button", { name: "Submit", exact: true })
+      .click();
+    const detailsError = feedbackPage.locator(
+      "#feedback-message-feedback [role='alert']",
+    );
+    await expect(detailsError).toHaveText(
+      "Please enter at least 10 characters.",
+    );
+    await expect(feedbackPage).not.toContainText("ZodError");
+    await expect(feedbackPage).not.toContainText('"code"');
+
+    // Switch to Feature request: beta consent is unchecked by default and records willingToTestBeta: false
+    await feedbackPage.getByLabel("Category").click();
+    await page.getByRole("option", { name: "Feature request" }).click();
+
+    const betaCheckbox = feedbackPage.getByRole("checkbox", {
+      name: /willing to test beta/i,
+    });
+    await expect(betaCheckbox).not.toBeChecked();
+
+    await feedbackPage.getByLabel("Use case").fill("Long receipts");
+    await feedbackPage.getByLabel("Requested feature").fill("Batch queue");
+    await feedbackPage
+      .getByLabel("Details")
+      .fill("Allow stitching multiple recordings back to back.");
+    await feedbackPage
+      .getByRole("button", { name: "Submit", exact: true })
+      .click();
+
+    const statusBanner = feedbackPage.getByRole("status");
+    await expect(statusBanner).toBeVisible();
+    await expect(statusBanner).not.toContainText("Connect a backend endpoint");
+
+    const githubLink = feedbackPage.getByTestId("feedback-github-link");
+    await expect(githubLink).toBeVisible();
+    const href = await githubLink.getAttribute("href");
+    expect(href).toContain(
+      "https://github.com/JaysonAlbert/Picsew/issues/new?",
+    );
+    expect(href).toContain("Batch+queue");
+    expect(href?.length ?? 0).toBeLessThan(6000);
+
+    await expect(
+      feedbackPage.getByTestId("feedback-copy-report"),
+    ).toBeVisible();
+
+    const queuedRecords = await page.evaluate(() => {
+      const raw = window.localStorage.getItem("picsew_feedback_queue");
+      return raw ? JSON.parse(raw) : [];
+    });
+    expect(queuedRecords).toHaveLength(1);
+    expect(queuedRecords[0].category).toBe("feature_request");
+    expect(queuedRecords[0].willingToTestBeta).toBe(false);
+  });
+
   test("[video] demo.mp4: upload through processing to preview", async ({
     page,
   }) => {

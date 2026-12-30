@@ -72,14 +72,26 @@
     "description": "Tell us what went wrong or what would make Picsew more useful.",
     "page": {
       "kicker": "Support",
-      "description": "Share a bug, request, or processing issue. We will use the attached diagnostics to improve Picsew.",
+      "description": "Share a bug, request, or processing issue to help improve Picsew.",
       "back": "Back"
     },
     "submit": "Submit",
     "submitting": "Submitting...",
     "cancel": "Cancel",
+    "actions": {
+      "openGitHub": "Open in GitHub",
+      "copyReport": "Copy report",
+      "copied": "Copied",
+      "copyFailed": "Couldn't copy automatically. You can still open it in GitHub."
+    },
+    "github": {
+      "truncatedNotice": "Long logs were shortened for the GitHub link. Copy the report to paste the full logs."
+    },
     "contextTitle": "Diagnostic context included",
     "contextMeta": "Duration: {{duration}}s, Resolution: {{width}}x{{height}}, Logs: {{logs}}",
+    "contextDuration": "Duration: {{duration}}s",
+    "contextResolution": "Resolution: {{width}}×{{height}}",
+    "contextLogs": "Logs: {{logs}}",
     "category": {
       "label": "Category",
       "placeholder": "Select a feedback type",
@@ -112,6 +124,9 @@
       "label": "Requested feature",
       "placeholder": "What feature would help most?"
     },
+    "willingToTestBeta": {
+      "label": "I'm willing to test beta versions for this feature"
+    },
     "errorMessage": {
       "label": "Error details",
       "placeholder": "Paste the error or describe what failed."
@@ -124,9 +139,23 @@
       "label": "Email (optional)",
       "placeholder": "name@example.com"
     },
+    "validation": {
+      "messageMin": "Please enter at least {{min}} characters.",
+      "messageMax": "Please keep details under {{max}} characters.",
+      "useCaseMin": "Please enter at least {{min}} characters.",
+      "useCaseMax": "Please keep your use case under {{max}} characters.",
+      "requestedFeatureMin": "Please enter at least {{min}} characters.",
+      "requestedFeatureMax": "Please keep your requested feature under {{max}} characters.",
+      "errorMessageRequired": "Please describe the error you encountered.",
+      "errorMessageMax": "Please keep error details under {{max}} characters.",
+      "emailInvalid": "Please enter a valid email address.",
+      "minCharactersHint": "At least {{min}} characters",
+      "counter": "{{count}} / {{min}}",
+      "summary": "Please review the highlighted fields before submitting."
+    },
     "success": {
       "remote": "Thanks. Your feedback was submitted successfully.",
-      "localQueue": "Feedback saved locally. Connect a backend endpoint to deliver submissions remotely."
+      "localQueue": "Your feedback draft was saved on this device. Open it in GitHub or copy the report to share it with the Picsew team."
     },
     "error": {
       "generic": "Something went wrong while sending feedback."
