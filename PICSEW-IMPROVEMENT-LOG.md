@@ -179,3 +179,14 @@
 
 - 实际改动 — 基于 `977a462`。`vite.config.ts` 移除未使用的 `path` 导入、38 条固定版本别名、`@` 别名及空的 `alias` 块，并在真机浏览器验证无 `global` 报错后移除 `define.global: 'globalThis'`，完整保留 `resolve.extensions`、`build.rollupOptions.output.manualChunks` 与 `server` 配置。`tsconfig.json` 移除未使用的 `baseUrl` 与 `paths`（`~/*`）。
 - 结果与证据 — `npm run check` 零错误、7 条原有警告；`npm run test:unit` 18 文件 86/86 通过；`npm run build` 成功；`node --test scripts/agent/check-improvement-log.test.mjs` 3/3 通过；生产构建通过 `vite preview` 在无头 Chrome 中加载 `@techstark/opencv-js` 并完成 `test-video.mp4` 拼接，零 `console.error` 与 `pageerror`；`PICSEW_VIDEO_E2E=1 npx playwright test --grep-invert "\[video\]"` 41/41 通过（含 10 项 V1/V2 OpenCV 悬浮层拼接）。沙箱缺少本地私有样本 `demo5.mp4` 与 `fixtures/recordings/`，未执行完整本地视频门禁 `npm run test:video:gate`。
+
+## 2026-12-30 · react-18-types-01 · 改动前
+
+- 问题与原因 — `react-18-types`。`package.json` 将 `react` 和 `react-dom` 固定在 `^18.3.1`（锁文件解析为 `18.3.1`），但 `@types/react` 与 `@types/react-dom` 声明为 `^19.0.0`（解析为 `19.2.2`），导致 TypeScript 按 React 19 类型而非实际 React 18.3 运行时校验代码。Web 端处于维护模式，不升级 React 19 运行时，拟将两个类型包对齐至 `^18.3.0` 并重新生成锁文件，仅在发现 React 19 类型假设时修正受影响的类型标注。
+- 预期 — `@types/react` 与 `@types/react-dom` 在 `package.json` 与 `package-lock.json` 中全部解析为 React 18.3 系列且无嵌套 React 19 类型包；`npm run typecheck`、`npm run lint`、`npm run check`、`npm run build` 与 `npm run test:unit` 全部通过；浏览器和原生 iOS 运行时行为保持不变。
+- 环境 — 基线 `977a462`，Linux 沙箱（Node v22.23.5 / npm 10.9.9），执行 `npm install`、锁文件核查、`npm run check`、`npm run build`、`npm run test:unit`、日志检查及 E2E 验证。
+
+## 2026-12-30 · react-18-types-01 · 评估后
+
+- 实际改动 — 基于 `977a462`。`package.json` 将 `devDependencies` 中的 `@types/react` 与 `@types/react-dom` 从 `^19.0.0` 调整为 `^18.3.0`，保持 `react` 与 `react-dom` 为 `^18.3.1`。`package-lock.json` 通过 `npm install` 重新生成，解析为 `@types/react@18.3.33` 与 `@types/react-dom@18.3.7` 且无嵌套 React 19 类型包。`src/` 下未发现 React 19 类型不兼容，未修改业务代码。
+- 结果与证据 — `npm ci` 成功；`npm run typecheck` 通过；`npm run lint` 与 `npm run check` 零错误（7 条既有 Playwright 规则警告）；`npm run build` 成功（含既有包体积提示）；`npm run test:unit` 18 个测试文件 86/86 通过；`node --test scripts/agent/check-improvement-log.test.mjs` 3/3 通过。受沙箱预装 Playwright 浏览器版本（chromium-1255）与项目 `@playwright/test@1.51.0` 预期（chromium_headless_shell-1161）不一致及缺少本地私有录屏样本限制，未能在此沙箱运行 `npm run test:e2e:smoke` 与 `npm run test:video:gate`；该变更仅涉及开发期类型依赖，不改变运行时行为，完整 E2E 与视频回归由 CI 及本地有完整样本的环境复核。
