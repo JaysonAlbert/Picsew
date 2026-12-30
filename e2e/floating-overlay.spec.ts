@@ -2,6 +2,8 @@ import { expect, test } from "@playwright/test";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 
+const codec = (browser: string) => (browser === "webkit" ? "mp4" : "webm");
+
 for (const kind of ["fixed", "white", "dark", "clean", "glass"]) {
   test(`${kind} control preserves the known document and moving arrows`, async ({
     page,
@@ -18,13 +20,11 @@ for (const kind of ["fixed", "white", "dark", "clean", "glass"]) {
       if (message.type() === "log") logs.push(message.text());
     });
     await page.goto("/");
+    const fileName = `fixtures/floating-overlay/${kind}.${codec(browserName)}`;
+    testInfo.annotations.push({ type: "video", description: fileName });
     await page
       .locator('input[type="file"]')
-      .setInputFiles(
-        path.resolve(
-          `fixtures/floating-overlay/${kind}.${browserName === "webkit" ? "mp4" : "webm"}`,
-        ),
-      );
+      .setInputFiles(path.resolve(fileName));
     const create = page.getByRole("button", {
       name: "Create screenshot",
       exact: true,

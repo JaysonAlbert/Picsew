@@ -14,6 +14,12 @@ All feature work, bug fixes, and meaningful product changes in this repository s
 - The document should describe the problem, scope, design choice, acceptance criteria, and planned tests.
 - If the scope changes during development, update the document before or alongside the code change.
 
+## Change Rationale Log
+
+- Before every change, including tests, docs, tooling and configuration, search [the improvement log](PICSEW-IMPROVEMENT-LOG.md) for the issue, paths and past attempts. Follow the [template](docs/templates/picsew-improvement-log.md). Append the reason, alternatives, expected outcome, baseline and evaluation plan before editing. Keep the issue ID and give each attempt a new ID.
+- After evaluation, append the actual changes, paths, observed outcomes, evidence and remaining risks with the same attempt ID. Keep failures, rejected approaches and corrections. Mark past work as historical and leave unknown predictions unknown. Preserve existing entries. Keep private inputs and images local.
+- Every commit must include its own record. Run `npm run log:check -- --staged` before committing. For review and before merging or enabling auto-merge, run `npm run log:check -- --base origin/main --head HEAD` against the actual target and candidate. Missing coverage or edited history blocks delivery. Check the reasoning and evidence manually as well. Historical notes cannot satisfy a new change.
+
 ## Testing Is Required
 
 - Every completed feature or bug fix must be tested before it is considered done.
@@ -22,9 +28,16 @@ All feature work, bug fixes, and meaningful product changes in this repository s
 - When the change affects core logic, add or update unit tests.
 - If a test cannot be run, call that out clearly in the final handoff.
 
+## Mandatory Video Regression Gate
+
+- Before every commit and again before merging a PR/MR or enabling auto-merge, run `npm run test:video:gate` on the exact proposed code. The Husky pre-commit hook runs the commit check automatically. Verify the PR head and base before merge. If either changes, validate the new merge result before proceeding.
+- Every retained video must pass, including demo.MP4, demo1–demo5, test-video, all private recordings, both codecs of the synthetic overlay fixtures and the orientation fixture. Register new videos with content assertions when adding them.
+- Missing fixtures, missing codecs, skipped tests, errors and failures block commit, push and merge. Never bypass the hook, narrow the list, substitute smoke tests, or loosen expected results to pass. Investigate discrepancies against the original video.
+- Keep private recordings and output images local. Public CI cannot replace the complete local run. Record the command, tested revision and results in the PR/MR.
+
 ## Definition Of Done
 
-- Documentation is updated.
+- Documentation and the change rationale log are updated.
 - Code is implemented.
 - Relevant tests are added or updated.
 - Relevant tests are run locally.
@@ -35,7 +48,7 @@ All feature work, bug fixes, and meaningful product changes in this repository s
 - For follow-up feature work and bug fixes, if the relevant local validation passes, Codex should proactively finish the delivery flow without waiting for an extra prompt.
 - The default validation gate is:
   - `lint` has no errors.
-  - Relevant tests pass.
+  - Relevant tests, the change rationale check and the mandatory video regression gate pass.
   - Any required type checks or builds pass.
 - After the validation gate is satisfied, Codex should:
   1. Commit the changes.

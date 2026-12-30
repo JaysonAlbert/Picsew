@@ -20,6 +20,9 @@ jobs:
     steps:
     - name: Checkout code
       uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+        filter: blob:none
       
     - name: Setup Node.js
       uses: actions/setup-node@v4
@@ -27,6 +30,15 @@ jobs:
         node-version: ${{ env.NODE_VERSION }}
         cache: 'npm'
         
+    - name: Check change records for the proposed commits
+      if: github.event_name == 'pull_request'
+      env:
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      run: |
+        node --test scripts/agent/check-improvement-log.test.mjs
+        npm run log:check -- --base "$BASE_SHA" --head "$HEAD_SHA"
+
     - name: Install dependencies
       run: npm ci
 
