@@ -1,12 +1,38 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import { VideoUpload } from "./VideoUpload";
+import { VideoUpload, isSupportedVideoFile } from "./VideoUpload";
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
     t: (key: string) => key,
   }),
 }));
+
+describe("isSupportedVideoFile", () => {
+  it("accepts standard video MIME types and empty-MIME supported video extensions", () => {
+    expect(isSupportedVideoFile({ name: "clip.mp4", type: "video/mp4" })).toBe(
+      true,
+    );
+    expect(
+      isSupportedVideoFile({ name: "clip.mov", type: "video/quicktime" }),
+    ).toBe(true);
+    expect(isSupportedVideoFile({ name: "clip.mp4", type: "" })).toBe(true);
+    expect(isSupportedVideoFile({ name: "clip.MOV", type: "" })).toBe(true);
+    expect(isSupportedVideoFile({ name: "clip.m4v", type: "" })).toBe(true);
+    expect(isSupportedVideoFile({ name: "clip.webm", type: "" })).toBe(true);
+  });
+
+  it("rejects non-video MIME types and unknown empty-MIME extensions", () => {
+    expect(isSupportedVideoFile({ name: "photo.png", type: "image/png" })).toBe(
+      false,
+    );
+    expect(isSupportedVideoFile({ name: "fake.mp4", type: "image/png" })).toBe(
+      false,
+    );
+    expect(isSupportedVideoFile({ name: "notes.txt", type: "" })).toBe(false);
+    expect(isSupportedVideoFile({ name: "photo.jpg", type: "" })).toBe(false);
+  });
+});
 
 describe("VideoUpload", () => {
   it("renders the simplified upload stage and local processing note", () => {
@@ -54,5 +80,35 @@ describe("VideoUpload", () => {
     expect(markup).toContain("upload.replaceVideo");
     expect(markup).toContain("upload.startProcessing");
     expect(markup).toContain("demo.mp4");
+  });
+
+  it("renders cause-specific failure messages and an inline feedback button", () => {
+    const file = new File(["demo"], "demo.mp4", { type: "video/mp4" });
+    const cases = [
+      ["empty_output", "upload.errors.emptyOutput"],
+      ["resources_unavailable", "upload.errors.resourcesUnavailable"],
+      ["processing_failed", "upload.errors.processingFailed"],
+    ] as const;
+
+    for (const [failureCode, expectedKey] of cases) {
+      const markup = renderToStaticMarkup(
+        <VideoUpload
+          selectedVideo={file}
+          videoPreviewUrl="blob:demo"
+          onVideoSelect={() => undefined}
+          onStartProcessing={() => undefined}
+          engineStatus="ready"
+          recordingStatus="ready"
+          generationFailed
+          failureCode={failureCode}
+          onOpenFeedback={() => undefined}
+        />,
+      );
+
+      expect(markup).toContain('role="alert"');
+      expect(markup).toContain(expectedKey);
+      expect(markup).toContain("upload.errors.reportIssue");
+      expect(markup).toContain("upload.retryProcessing");
+    }
   });
 });

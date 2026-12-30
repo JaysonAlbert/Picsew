@@ -53,34 +53,69 @@ const clampRectToFrame = (
   return { x: safeX, y: safeY, width: safeWidth, height: safeHeight };
 };
 
+const createAbortError = (): Error => {
+  if (typeof DOMException !== "undefined") {
+    return new DOMException("Processing cancelled", "AbortError");
+  }
+  const error = new Error("Processing cancelled");
+  error.name = "AbortError";
+  return error;
+};
+
+const isAbortError = (error: unknown): boolean =>
+  error instanceof Error && error.name === "AbortError";
+
+const throwIfAborted = (signal?: AbortSignal): void => {
+  if (signal?.aborted) {
+    throw createAbortError();
+  }
+};
+
 /**
  * Helper function to seek the video to a specific time and wait for
  * the 'seeked' event to ensure the frame is ready.
  */
-const seekTo = (video: HTMLVideoElement, time: number): Promise<void> => {
+const seekTo = (
+  video: HTMLVideoElement,
+  time: number,
+  signal?: AbortSignal,
+): Promise<void> => {
+  if (signal?.aborted) {
+    return Promise.reject(createAbortError());
+  }
   return new Promise((resolve, reject) => {
+    const cleanup = () => {
+      clearTimeout(timeoutId);
+      video.removeEventListener("seeked", onSeeked);
+      video.removeEventListener("error", onError);
+      signal?.removeEventListener("abort", onAbort);
+    };
+
     // Set a timeout in case 'seeked' never fires
     const timeoutId = setTimeout(() => {
+      cleanup();
       reject(new Error(`Video seek to ${time}s timed out.`));
     }, 5000); // 5-second timeout per seek
 
     const onSeeked = () => {
-      clearTimeout(timeoutId);
-      video.removeEventListener("seeked", onSeeked);
-      video.removeEventListener("error", onError);
+      cleanup();
       resolve();
     };
 
     const onError = (e: Event) => {
-      clearTimeout(timeoutId);
-      video.removeEventListener("seeked", onSeeked);
-      video.removeEventListener("error", onError);
+      cleanup();
       reject(new Error(`Failed to seek video. Error: ${e.type}`));
+    };
+
+    const onAbort = () => {
+      cleanup();
+      reject(createAbortError());
     };
 
     // Add event listeners *before* setting currentTime
     video.addEventListener("seeked", onSeeked, { once: true });
     video.addEventListener("error", onError, { once: true });
+    signal?.addEventListener("abort", onAbort, { once: true });
 
     video.currentTime = time;
   });
@@ -94,12 +129,16 @@ async function readVideoFrame(
   context: CanvasRenderingContext2D,
   width: number,
   height: number,
+  signal?: AbortSignal,
 ) {
-  await seekTo(video, time);
+  throwIfAborted(signal);
+  await seekTo(video, time, signal);
   for (let attempt = 0; attempt < 4; attempt++) {
+    throwIfAborted(signal);
     if (attempt) {
       await new Promise((resolve) => setTimeout(resolve, 25 * attempt));
-      if (attempt === 2) await seekTo(video, time);
+      throwIfAborted(signal);
+      if (attempt === 2) await seekTo(video, time, signal);
     }
     context.clearRect(0, 0, width, height);
     context.drawImage(video, 0, 0, width, height);
@@ -114,9 +153,12 @@ const extractFrames = async (
   videoElement: HTMLVideoElement,
   addLog: (message: string) => void,
   updateProgress: (progress: number) => void,
+  signal?: AbortSignal,
 ): Promise<{ lowResGray: any[] }> => {
   addLog("Extracting frames using seek method...");
+  throwIfAborted(signal);
   const cv = await getOpenCV();
+  throwIfAborted(signal);
   const lowResGrayFrames: any[] = [];
 
   try {
@@ -124,26 +166,35 @@ const extractFrames = async (
     if (videoElement.readyState < HTMLMediaElement.HAVE_METADATA) {
       addLog("Waiting for video metadata...");
       await new Promise<void>((resolve, reject) => {
+        const cleanup = () => {
+          clearTimeout(timeout);
+          videoElement.removeEventListener("loadedmetadata", onLoaded);
+          videoElement.removeEventListener("error", onError);
+          signal?.removeEventListener("abort", onAbort);
+        };
         const timeout = setTimeout(() => {
+          cleanup();
           reject(new Error("Video metadata load timeout"));
         }, 30000); // 30 second timeout
 
-        videoElement.addEventListener(
-          "loadedmetadata",
-          () => {
-            clearTimeout(timeout);
-            resolve();
-          },
-          { once: true },
-        );
-        videoElement.addEventListener(
-          "error",
-          () => {
-            clearTimeout(timeout);
-            reject(new Error("Failed to load video metadata"));
-          },
-          { once: true },
-        );
+        const onLoaded = () => {
+          cleanup();
+          resolve();
+        };
+        const onError = () => {
+          cleanup();
+          reject(new Error("Failed to load video metadata"));
+        };
+        const onAbort = () => {
+          cleanup();
+          reject(createAbortError());
+        };
+
+        videoElement.addEventListener("loadedmetadata", onLoaded, {
+          once: true,
+        });
+        videoElement.addEventListener("error", onError, { once: true });
+        signal?.addEventListener("abort", onAbort, { once: true });
         // Trigger load if needed
         videoElement.load();
       });
@@ -153,6 +204,8 @@ const extractFrames = async (
         `Video already has metadata: ${videoElement.videoWidth}x${videoElement.videoHeight}`,
       );
     }
+
+    throwIfAborted(signal);
 
     // Create the off-screen canvas
     const canvas = document.createElement("canvas");
@@ -177,6 +230,7 @@ const extractFrames = async (
     addLog(`Targeting ${targetFrameCount} frames...`);
 
     for (let i = 0; i < targetFrameCount; i++) {
+      throwIfAborted(signal);
       const currentTime = i * frameInterval;
 
       const imageData = await readVideoFrame(
@@ -185,7 +239,9 @@ const extractFrames = async (
         context,
         canvas.width,
         canvas.height,
+        signal,
       );
+      throwIfAborted(signal);
 
       // Do not retain full-res ImageData for every frame — only low-res Mats are kept
       // until keyframes are chosen; full-res keyframes are extracted in a second pass.
@@ -223,6 +279,16 @@ const extractFrames = async (
     addLog(`Successfully extracted ${lowResGrayFrames.length} low-res frames.`);
     return { lowResGray: lowResGrayFrames };
   } catch (error: any) {
+    lowResGrayFrames.forEach((frame: any) => {
+      try {
+        frame?.delete();
+      } catch {
+        // Ignore deletion errors
+      }
+    });
+    if (isAbortError(error) || signal?.aborted) {
+      throw createAbortError();
+    }
     const errorMessage = getErrorMessage(error, cv);
     addLog(`Frame extraction failed: ${errorMessage}`);
     console.error("Frame extraction error:", error);
@@ -594,7 +660,9 @@ const stitchKeyframes = async (
   addLog: (message: string) => void,
   updateProgress: (progress: number) => void,
   plan?: Position[],
+  signal?: AbortSignal,
 ): Promise<any> => {
+  throwIfAborted(signal);
   addLog("Extracting full-resolution keyframes only...");
   const cv = await getOpenCV();
   const orderedKeyframeIndices = [...new Set(keyframeIndices)].sort(
@@ -712,6 +780,7 @@ const stitchKeyframes = async (
   };
 
   const decodeMatAtIndex = async (frameIndex: number) => {
+    throwIfAborted(signal);
     return cv.matFromImageData(
       await readVideoFrame(
         videoElement,
@@ -719,6 +788,7 @@ const stitchKeyframes = async (
         context,
         canvas.width,
         canvas.height,
+        signal,
       ),
     );
   };
@@ -1040,7 +1110,9 @@ async function processTrajectory(
   video: HTMLVideoElement,
   log: (s: string) => void,
   progress: (p: number) => void,
+  signal?: AbortSignal,
 ) {
+  throwIfAborted(signal);
   const { videoWidth: w, videoHeight: h, duration } = video;
   if (!Number.isFinite(duration) || duration <= 0 || !w || !h)
     throw new Error("Missing video metadata");
@@ -1056,8 +1128,9 @@ async function processTrajectory(
     controls: Mat[] = [];
   let previous: Mat | undefined, accumulator: Mat | undefined;
   const read = async (time: number, base = false, save = false) => {
+    throwIfAborted(signal);
     const rgba = cv.matFromImageData(
-      await readVideoFrame(video, time, ctx, w, h),
+      await readVideoFrame(video, time, ctx, w, h, signal),
     );
     try {
       const sample = summarize(cv, rgba, time);
@@ -1100,9 +1173,11 @@ async function processTrajectory(
       ),
     );
     for (const [i, time] of times.entries()) {
+      throwIfAborted(signal);
       samples.push(await read(time, true, keep.has(i)));
       progress(10 + (45 * (i + 1)) / times.length);
     }
+    throwIfAborted(signal);
     if (!accumulator) return null;
     const votes = accumulator;
     accumulator = undefined;
@@ -1111,6 +1186,7 @@ async function processTrajectory(
     region.outsideMask.delete();
     const body = clampRectToFrame(region.refinedWindow, w, h);
     const plan = await trajectory(cv, samples, body, read, log);
+    throwIfAborted(signal);
     previous?.delete();
     previous = undefined;
     all.splice(0).forEach((s) => s.rows.delete());
@@ -1125,6 +1201,7 @@ async function processTrajectory(
       log,
       (p) => progress(75 + p * 0.2),
       plan,
+      signal,
     );
   } finally {
     accumulator?.delete();
@@ -1140,52 +1217,70 @@ export const processVideo = async (
   outputCanvas: HTMLCanvasElement,
   updateProgress: (progress: number) => void,
   algorithm: "v1" | "v2" = "v1",
-): Promise<"success" | "empty_output" | "processing_failed"> => {
+  signal?: AbortSignal,
+): Promise<"success" | "empty_output" | "processing_failed" | "cancelled"> => {
+  const reportProgress = (progress: number) => {
+    if (!signal?.aborted) {
+      updateProgress(progress);
+    }
+  };
+
+  if (signal?.aborted) {
+    return "cancelled";
+  }
+
   addLog("Processing video with OpenCV.js");
-  updateProgress(5);
+  reportProgress(5);
 
   let lowResGray: any[] = [];
   let outsideMask: any = null;
   let stitchedImage: any = null;
 
   try {
+    throwIfAborted(signal);
     const cv = await getOpenCV();
+    throwIfAborted(signal);
     addLog(
       `OpenCV.js runtime ready${isLikelyIOS ? " (iOS memory mode)" : ""}.`,
     );
-    updateProgress(10);
+    reportProgress(10);
     if (algorithm === "v2") {
       addLog("Web algorithm V2");
       stitchedImage = await processTrajectory(
         cv,
         videoElement,
         addLog,
-        updateProgress,
+        reportProgress,
+        signal,
       );
+      throwIfAborted(signal);
       if (!stitchedImage) return "empty_output";
       cv.imshow(outputCanvas, stitchedImage);
-      updateProgress(100);
+      reportProgress(100);
       return "success";
     }
 
-    const frameResult = await extractFrames(videoElement, addLog, (p) =>
-      updateProgress(10 + p * 0.2),
+    const frameResult = await extractFrames(
+      videoElement,
+      addLog,
+      (p) => reportProgress(10 + p * 0.2),
+      signal,
     ); // 10-30%
     lowResGray = frameResult.lowResGray;
+    throwIfAborted(signal);
 
     if (lowResGray.length < 2) {
       addLog("Not enough frames to process.");
-      lowResGray.forEach((frame: any) => frame.delete());
       return "empty_output";
     }
-    updateProgress(30);
+    reportProgress(30);
 
     const windowInfo = await findRefinedScrollingWindow(lowResGray, addLog);
+    throwIfAborted(signal);
     if (!windowInfo) {
-      lowResGray.forEach((frame: any) => frame.delete());
       return "empty_output";
     }
-    updateProgress(50);
+    reportProgress(50);
 
     const {
       refinedWindow,
@@ -1199,7 +1294,8 @@ export const processVideo = async (
       refinedWindow,
       addLog,
     );
-    updateProgress(70);
+    throwIfAborted(signal);
+    reportProgress(70);
 
     const cleanKeyframeIndices = await filterKeyframes(
       candidateKeyframeIndices,
@@ -1208,11 +1304,11 @@ export const processVideo = async (
       outsideMask,
       addLog,
     );
-    updateProgress(80);
+    throwIfAborted(signal);
+    reportProgress(80);
 
     if (cleanKeyframeIndices.length === 0) {
       addLog("No keyframes after filtering.");
-      lowResGray.forEach((frame: any) => frame.delete());
       return "empty_output";
     }
 
@@ -1223,15 +1319,22 @@ export const processVideo = async (
       lowResGray,
       candidateKeyframeIndices,
       addLog,
-      (p) => updateProgress(80 + p * 0.15),
+      (p) => reportProgress(80 + p * 0.15),
+      undefined,
+      signal,
     );
-    updateProgress(95);
+    throwIfAborted(signal);
+    reportProgress(95);
 
     if (!stitchedImage) return "empty_output";
     cv.imshow(outputCanvas, stitchedImage);
-    updateProgress(100);
+    reportProgress(100);
     return "success";
   } catch (error) {
+    if (signal?.aborted || isAbortError(error)) {
+      addLog("Processing cancelled.");
+      return "cancelled";
+    }
     const cv = await getOpenCV().catch(() => null);
     const errorMessage = getErrorMessage(error, cv);
     addLog(`Error processing video: ${errorMessage}`);

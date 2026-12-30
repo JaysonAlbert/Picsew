@@ -220,9 +220,12 @@ test("localized generation failure retains the recording and retries through exp
   await prepare(page, "generate_retry");
   await select(page);
   await page.getByRole("button", { name: "创建长截图" }).click();
-  await expect(page.getByRole("alert")).toHaveText(
-    "无法生成长截图。请重试，或换一段录屏。",
+  await expect(page.getByRole("alert")).toContainText(
+    "无法拼接这段录屏。请重试，或换一段更平滑、较短的滚动录屏。",
   );
+  await expect(
+    page.getByRole("alert").getByRole("button", { name: "反馈问题" }),
+  ).toBeVisible();
   await expect(
     page.getByText("alice@example.com-secret.mov", { exact: true }),
   ).toBeVisible();

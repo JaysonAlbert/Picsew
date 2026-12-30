@@ -165,7 +165,12 @@
     "errors": {
       "recording": "Choose another recording your browser can play.",
       "engine": "Couldn’t load the screenshot engine. Reload the page, then choose your recording again.",
-      "generation": "Couldn’t create a screenshot. Try again or choose another recording."
+      "generation": "Couldn’t create a screenshot. Try again or choose another recording.",
+      "unsupportedFile": "Unsupported file type. Choose an MP4, MOV, M4V, or WebM recording.",
+      "emptyOutput": "No scrolling movement was detected. Make sure the recording scrolls steadily, then try again.",
+      "resourcesUnavailable": "Video processing resources weren’t ready. Reload the page or choose the recording again.",
+      "processingFailed": "Couldn’t stitch this recording. Try again, or use a shorter, smoother scroll recording.",
+      "reportIssue": "Report issue"
     },
     "loadingResources": "Preparing…",
     "instructions": {
@@ -209,7 +214,8 @@
       "stitch": "Stitch image"
     },
     "waitMessage": "This usually takes a moment, depending on video length and complexity.",
-    "keepOpen": "Keep this page open."
+    "keepOpen": "Keep this page open.",
+    "cancel": "Cancel"
   },
   "preview": {
     "complete": {

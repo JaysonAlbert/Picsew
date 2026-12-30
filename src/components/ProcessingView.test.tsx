@@ -21,5 +21,15 @@ describe("ProcessingView", () => {
     expect(markup).toContain("processing.milestones.select");
     expect(markup).toContain("processing.title");
     expect(markup).toContain("processing.keepOpen");
+    expect(markup).not.toContain("processing.cancel");
+  });
+
+  it("renders a cancel button when onCancel is provided", () => {
+    const markup = renderToStaticMarkup(
+      <ProcessingView progress={42} onCancel={() => undefined} />,
+    );
+
+    expect(markup).toContain("processing.cancel");
+    expect(markup).toContain("product-processing-cancel");
   });
 });

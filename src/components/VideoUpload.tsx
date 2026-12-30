@@ -1,4 +1,7 @@
-import type { VideoSelectionSource } from "../lib/analytics-events";
+import type {
+  TaskErrorCode,
+  VideoSelectionSource,
+} from "../lib/analytics-events";
 import { useEffect, useRef, useState, type Ref } from "react";
 import {
   Check,
@@ -29,6 +32,8 @@ interface VideoUploadProps {
   engineStatus: "loading" | "ready" | "failed";
   recordingStatus: "checking" | "ready" | "unreadable";
   generationFailed?: boolean;
+  failureCode?: TaskErrorCode | null;
+  onOpenFeedback?: () => void;
   videoPickerRef?: Ref<HTMLButtonElement>;
   onReload?: () => void;
   supportsNativeImport?: boolean;
@@ -62,6 +67,30 @@ function ScrollRecordingIcon() {
   );
 }
 
+const SUPPORTED_VIDEO_EXTENSION = /\.(mp4|mov|m4v|webm)$/i;
+
+export function isSupportedVideoFile(
+  file: Pick<File, "type" | "name">,
+): boolean {
+  if (file.type) {
+    return file.type.startsWith("video/");
+  }
+  return SUPPORTED_VIDEO_EXTENSION.test(file.name);
+}
+
+function getGenerationErrorKey(failureCode?: TaskErrorCode | null): string {
+  switch (failureCode) {
+    case "empty_output":
+      return "upload.errors.emptyOutput";
+    case "resources_unavailable":
+      return "upload.errors.resourcesUnavailable";
+    case "processing_failed":
+      return "upload.errors.processingFailed";
+    default:
+      return "upload.errors.generation";
+  }
+}
+
 function formatDurationClock(seconds: number): string {
   const total = Math.max(0, Math.round(seconds));
   const mins = Math.floor(total / 60);
@@ -78,6 +107,8 @@ export function VideoUpload({
   engineStatus,
   recordingStatus,
   generationFailed = false,
+  failureCode = null,
+  onOpenFeedback,
   videoPickerRef,
   onReload,
   supportsNativeImport = false,
@@ -88,6 +119,11 @@ export function VideoUpload({
   const { t } = useTranslation();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isDragging, setIsDragging] = useState(false);
+  const [unsupportedFileError, setUnsupportedFileError] = useState(false);
+
+  useEffect(() => {
+    setUnsupportedFileError(false);
+  }, [selectedVideo]);
 
   useEffect(() => {
     if (supportsNativeImport || typeof window === "undefined") {
@@ -108,15 +144,22 @@ export function VideoUpload({
       const items = event.clipboardData?.items;
       if (!items) return;
 
+      let sawFileItem = false;
       for (const item of Array.from(items)) {
-        if (item.kind === "file" && item.type.startsWith("video/")) {
-          const pastedFile = item.getAsFile();
-          if (pastedFile) {
-            event.preventDefault();
-            onVideoSelect(pastedFile, "drop");
-            return;
-          }
+        if (item.kind !== "file") continue;
+        sawFileItem = true;
+        const pastedFile = item.getAsFile();
+        if (pastedFile && isSupportedVideoFile(pastedFile)) {
+          event.preventDefault();
+          setUnsupportedFileError(false);
+          onVideoSelect(pastedFile, "drop");
+          return;
         }
+      }
+
+      if (sawFileItem) {
+        event.preventDefault();
+        setUnsupportedFileError(true);
       }
     };
 
@@ -129,17 +172,24 @@ export function VideoUpload({
   const engineFailed = engineStatus === "failed";
   const recordingUnreadable =
     !!selectedVideo && recordingStatus === "unreadable";
+  const hasGenerationFailure = generationFailed || failureCode !== null;
   const feedback = engineFailed
     ? "upload.errors.engine"
-    : recordingUnreadable
-      ? "upload.errors.recording"
-      : generationFailed
-        ? "upload.errors.generation"
-        : null;
+    : unsupportedFileError
+      ? "upload.errors.unsupportedFile"
+      : recordingUnreadable
+        ? "upload.errors.recording"
+        : hasGenerationFailure
+          ? getGenerationErrorKey(failureCode)
+          : null;
+  const showFeedbackLink =
+    Boolean(onOpenFeedback) &&
+    !unsupportedFileError &&
+    (engineFailed || recordingUnreadable || hasGenerationFailure);
   const actionLabel =
     selectedVideo && !recordingUnreadable && !canCreate
       ? "upload.loadingResources"
-      : generationFailed && !recordingUnreadable
+      : hasGenerationFailure && !recordingUnreadable
         ? "upload.retryProcessing"
         : "upload.startProcessing";
 
@@ -170,16 +220,24 @@ export function VideoUpload({
     setIsDragging(false);
 
     const file = e.dataTransfer.files?.[0];
-    if (file && file.type.startsWith("video/")) {
+    if (!file) return;
+    if (isSupportedVideoFile(file)) {
+      setUnsupportedFileError(false);
       onVideoSelect(file, "drop");
+    } else {
+      setUnsupportedFileError(true);
     }
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = "";
-    if (file && file.type.startsWith("video/")) {
+    if (!file) return;
+    if (isSupportedVideoFile(file)) {
+      setUnsupportedFileError(false);
       onVideoSelect(file, "picker");
+    } else {
+      setUnsupportedFileError(true);
     }
   };
 
@@ -187,6 +245,7 @@ export function VideoUpload({
     if (fileInputRef.current) {
       fileInputRef.current.value = "";
     }
+    setUnsupportedFileError(false);
     onVideoSelect(null);
   };
 
@@ -402,9 +461,18 @@ export function VideoUpload({
       </p>
       <div data-testid="upload-action-tray" className="app-actions-tray">
         {feedback && (
-          <p role="alert" className="product-action-feedback">
-            {t(feedback)}
-          </p>
+          <div role="alert" className="product-action-feedback">
+            <span>{t(feedback)}</span>
+            {showFeedbackLink && (
+              <button
+                type="button"
+                onClick={onOpenFeedback}
+                className="product-action-feedback-link"
+              >
+                {t("upload.errors.reportIssue")}
+              </button>
+            )}
+          </div>
         )}
         <div className="product-primary-row">
           <Button

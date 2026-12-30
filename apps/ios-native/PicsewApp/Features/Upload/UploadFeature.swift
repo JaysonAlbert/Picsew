@@ -60,10 +60,20 @@ public struct UploadFeatureView: View {
                     .frame(maxWidth: .infinity)
 
                 if let errorMessage = model.errorMessage {
-                    Label(errorMessage, systemImage: "exclamationmark.circle")
-                        .font(PicsewTypography.supporting)
-                        .foregroundStyle(PicsewPalette.ink)
-                        .accessibilityIdentifier("upload.errorMessage")
+                    VStack(alignment: .leading, spacing: PicsewSpacing.xSmall.value) {
+                        Label(errorMessage, systemImage: "exclamationmark.circle")
+                            .font(PicsewTypography.supporting)
+                            .foregroundStyle(PicsewPalette.ink)
+                            .accessibilityIdentifier("upload.errorMessage")
+
+                        Button("Report issue") {
+                            model.showFeedback()
+                        }
+                        .font(PicsewTypography.supportingStrong)
+                        .foregroundStyle(PicsewPalette.accent)
+                        .accessibilityIdentifier("upload.reportIssue")
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             .padding(.bottom, PicsewSpacing.medium.value)

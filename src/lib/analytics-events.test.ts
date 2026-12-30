@@ -49,8 +49,13 @@ describe("analytics privacy boundary", () => {
         feedback_category: "private",
         error_code: "processing_failed",
         task_stage: "generate",
+        cancel_reason: "processing_cancelled",
       }),
-    ).toEqual({ error_code: "processing_failed", task_stage: "generate" });
+    ).toEqual({
+      error_code: "processing_failed",
+      task_stage: "generate",
+      cancel_reason: "processing_cancelled",
+    });
   });
   it("limits timing numbers and handles non-finite values", () => {
     expect(

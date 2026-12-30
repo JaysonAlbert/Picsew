@@ -77,6 +77,9 @@ export default function App() {
   const [lastProcessingError, setLastProcessingError] = useState<string | null>(
     null,
   );
+  const [lastFailureCode, setLastFailureCode] = useState<TaskErrorCode | null>(
+    null,
+  );
   const [isPickingNativeVideo, setIsPickingNativeVideo] = useState(false);
   const [isUtilityMenuOpen, setIsUtilityMenuOpen] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(false);
@@ -87,7 +90,14 @@ export default function App() {
   const taskRef = useRef<AnalyticsTask | null>(null);
   const videoPickerRef = useRef<HTMLButtonElement>(null);
   const processingRef = useRef(false);
+  const abortControllerRef = useRef<AbortController | null>(null);
   const exportingRef = useRef(false);
+
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
 
   useEffect(() => {
     initGA();
@@ -229,8 +239,22 @@ export default function App() {
     setVideoMetadata({});
     setVideoPreviewUrl(null);
     setLastProcessingError(null);
+    setLastFailureCode(null);
     setProcessingLogs([]);
     setSelection(file ? { file, source } : null);
+  };
+
+  const handleCancelProcessing = () => {
+    const controller = abortControllerRef.current;
+    if (!controller) return;
+    controller.abort();
+    abortControllerRef.current = null;
+    taskRef.current?.cancel("processing_cancelled");
+    taskRef.current = null;
+    setProcessProgress(0);
+    setLastProcessingError(null);
+    setLastFailureCode(null);
+    setCurrentStep("upload");
   };
 
   const handleStartProcessing = async (): Promise<void> => {
@@ -242,9 +266,15 @@ export default function App() {
     )
       return;
     processingRef.current = true;
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
     const video = videoRef.current;
     const canvas = canvasRef.current;
-    if (lastProcessingError !== null && video && !isNativeIos) {
+    if (
+      (lastProcessingError !== null || taskRef.current === null) &&
+      video &&
+      !isNativeIos
+    ) {
       taskRef.current = new AnalyticsTask(
         getVideoFileAnalytics(selection.file, selection.source),
       );
@@ -264,6 +294,7 @@ export default function App() {
     setProcessProgress(0);
     setProcessingLogs([]);
     setLastProcessingError(null);
+    setLastFailureCode(null);
 
     let failureCode: TaskErrorCode = "processing_failed";
     try {
@@ -272,22 +303,34 @@ export default function App() {
         throw new Error("Video or canvas ref not available");
       }
       const addProcessingLog = (message: string) => {
+        if (controller.signal.aborted) return;
         console.log(message);
         setProcessingLogs((previous) => [...previous.slice(-199), message]);
       };
       canvas.width = 0;
       canvas.height = 0;
       const { processVideo } = await import("./lib/picsew");
+      if (controller.signal.aborted) {
+        return;
+      }
       const result = await processVideo(
         video,
         addProcessingLog,
         canvas,
-        (progress) => setProcessProgress(Math.round(progress)),
+        (progress) => {
+          if (!controller.signal.aborted) {
+            setProcessProgress(Math.round(progress));
+          }
+        },
         !isNativeIos &&
           new URLSearchParams(window.location.search).get("algorithm") === "v2"
           ? "v2"
           : "v1",
+        controller.signal,
       );
+      if (controller.signal.aborted || result === "cancelled") {
+        return;
+      }
       if (result !== "success") {
         failureCode = result;
         throw new Error("Screenshot generation did not complete.");
@@ -297,22 +340,37 @@ export default function App() {
         failureCode = "empty_output";
         throw new Error("No screenshot was generated.");
       }
+      if (controller.signal.aborted) {
+        return;
+      }
       task?.generated();
       setGeneratedImage(imageUrl);
       setCurrentStep("preview");
     } catch (error) {
+      if (
+        controller.signal.aborted ||
+        (error instanceof Error && error.name === "AbortError")
+      ) {
+        return;
+      }
       setLastProcessingError(
         error instanceof Error ? error.message : String(error),
       );
+      setLastFailureCode(failureCode);
       task?.error("generate", failureCode);
       console.error("Processing failed:", error);
       setCurrentStep("upload");
     } finally {
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
       processingRef.current = false;
     }
   };
 
   const handleReset = () => {
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
     taskRef.current?.cancel("reset");
     taskRef.current = null;
     setIsUtilityMenuOpen(false);
@@ -326,6 +384,7 @@ export default function App() {
     setVideoMetadata({});
     setProcessingLogs([]);
     setLastProcessingError(null);
+    setLastFailureCode(null);
     if (videoRef.current) {
       videoRef.current.src = "";
     }
@@ -553,6 +612,8 @@ export default function App() {
                 engineStatus={engineStatus}
                 recordingStatus={recordingStatus}
                 generationFailed={lastProcessingError !== null}
+                failureCode={lastFailureCode}
+                onOpenFeedback={handleOpenFeedbackPage}
                 videoPickerRef={videoPickerRef}
                 onReload={() => window.location.reload()}
                 supportsNativeImport={canUseNativeVideoImport()}
@@ -572,7 +633,10 @@ export default function App() {
               <h1>{t("app.routes.processing.title")}</h1>
               <p>{t("app.routes.processing.subtitle")}</p>
             </div>
-            <ProcessingView progress={processProgress} />
+            <ProcessingView
+              progress={processProgress}
+              onCancel={handleCancelProcessing}
+            />
           </>
         ) : (
           <PreviewView

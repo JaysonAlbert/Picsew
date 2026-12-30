@@ -43,4 +43,39 @@ describe("processing result contract", () => {
     expect(result).toBe("empty_output");
     expect(imshow).not.toHaveBeenCalled();
   });
+  it("returns cancelled immediately when given an aborted AbortSignal", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const updateProgress = vi.fn();
+    const result = await processVideo(
+      {} as HTMLVideoElement,
+      vi.fn(),
+      {} as HTMLCanvasElement,
+      updateProgress,
+      "v1",
+      controller.signal,
+    );
+    expect(result).toBe("cancelled");
+    expect(getCV).not.toHaveBeenCalled();
+    expect(updateProgress).not.toHaveBeenCalled();
+  });
+  it("stops cooperatively when aborted while waiting for OpenCV", async () => {
+    const controller = new AbortController();
+    const imshow = vi.fn();
+    getCV.mockImplementation(async () => {
+      controller.abort();
+      return { imshow };
+    });
+    const updateProgress = vi.fn();
+    const result = await processVideo(
+      {} as HTMLVideoElement,
+      vi.fn(),
+      {} as HTMLCanvasElement,
+      updateProgress,
+      "v1",
+      controller.signal,
+    );
+    expect(result).toBe("cancelled");
+    expect(imshow).not.toHaveBeenCalled();
+  });
 });

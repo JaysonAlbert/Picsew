@@ -348,3 +348,93 @@ func emptyUploadAutomationCompatibility() throws {
         #expect(model.canStartProcessing == false)
     }
 }
+
+@Test("cancelling processing returns to upload without an error and ignores late progress")
+@MainActor
+func cancelProcessingReturnsToUploadCleanly() async {
+    let gate = CancellationGate()
+    let model = PicsewAppShellModel(
+        pipeline: MockCancellablePipeline(gate: gate)
+    )
+
+    model.selectVideo(url: URL(fileURLWithPath: "/tmp/demo.mp4"))
+    let processing = Task {
+        await model.startProcessing()
+    }
+
+    await gate.waitUntilStarted()
+    #expect(model.route == .processing)
+    #expect(model.isRunning == true)
+
+    model.cancelProcessing()
+    #expect(model.route == .upload)
+    #expect(model.isRunning == false)
+    #expect(model.errorMessage == nil)
+    #expect(model.progress == nil)
+
+    await processing.value
+    #expect(model.route == .upload)
+    #expect(model.isRunning == false)
+    #expect(model.errorMessage == nil)
+    #expect(model.result == nil)
+    #expect(model.progress == nil)
+    #expect(model.progressHistory.isEmpty)
+}
+
+@Test("upload failure can navigate directly to feedback")
+@MainActor
+func uploadFailureNavigatesToFeedback() async {
+    let model = PicsewAppShellModel(pipeline: MockFailurePipeline())
+
+    model.selectVideo(url: URL(fileURLWithPath: "/tmp/demo.mp4"))
+    await model.startProcessing()
+
+    #expect(model.route == .upload)
+    #expect(model.errorMessage == "Mock pipeline failure.")
+
+    model.showFeedback()
+    #expect(model.route == .feedback)
+}
+
+private actor CancellationGate {
+    private var started = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func markStarted() {
+        started = true
+        let pending = waiters
+        waiters.removeAll()
+        pending.forEach { $0.resume() }
+    }
+
+    func waitUntilStarted() async {
+        if started { return }
+        await withCheckedContinuation { continuation in
+            waiters.append(continuation)
+        }
+    }
+}
+
+private struct MockCancellablePipeline: PicsewAppPipelineRunning {
+    let gate: CancellationGate
+
+    func run(
+        videoURL: URL,
+        onProgress: (@Sendable (PicsewAppPipelineProgress) -> Void)?
+    ) async throws -> PicsewAppPipelineResult {
+        await gate.markStarted()
+        do {
+            try await Task.sleep(nanoseconds: 5_000_000_000)
+        } catch {
+            onProgress?(
+                PicsewAppPipelineProgress(
+                    stage: .stitchedImageReady,
+                    completedStages: PicsewAppPipelineStage.allCases.count,
+                    totalStages: PicsewAppPipelineStage.allCases.count
+                )
+            )
+            throw error
+        }
+        return MockFixtures.makeResult()
+    }
+}

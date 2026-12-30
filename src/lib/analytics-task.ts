@@ -2,6 +2,7 @@ import { trackEvent } from "./analytics";
 import {
   ANALYTICS_EVENTS as E,
   type AnalyticsEventParams,
+  type CancelReason,
   type ExportMethod,
   type TaskErrorCode,
   type TaskStage,
@@ -97,7 +98,7 @@ export class AnalyticsTask {
     this.emit(E.exportCompleted, this.params({ export_method: method }));
     this.finish("dispatched");
   }
-  cancel(reason: "clear" | "replace" | "reset" | "share_cancelled") {
+  cancel(reason: CancelReason) {
     if (reason === "share_cancelled") {
       this.emit(
         E.taskCancelled,
