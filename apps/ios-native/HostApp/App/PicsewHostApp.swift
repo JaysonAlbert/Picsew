@@ -28,11 +28,11 @@ private enum PicsewHostEnvironment {
             importVideoFile: { sourceURL in
                 try HostFileStore.importVideoFile(from: sourceURL)
             },
-            saveStitchedImageToPhotos: { stitchedImage in
-                try await HostExporter.saveToPhotoLibrary(stitchedImage)
+            saveStitchedImageToPhotos: { stitchedImage, options in
+                try await HostExporter.saveToPhotoLibrary(stitchedImage, options: options)
             },
-            prepareShareFile: { stitchedImage in
-                try HostExporter.prepareShareFile(for: stitchedImage)
+            prepareShareFiles: { stitchedImage, options in
+                try HostExporter.prepareShareFiles(for: stitchedImage, options: options)
             }
         )
     }
@@ -78,21 +78,35 @@ private enum HostFileStore {
 }
 
 private enum HostExporter {
-    static func prepareShareFile(for stitchedImage: PicsewStitchedImage) throws -> URL {
+    static func prepareShareFiles(
+        for stitchedImage: PicsewStitchedImage,
+        options: PicsewExportOptions
+    ) throws -> [URL] {
         let exportDirectory = try HostFileStore.ensureDirectory(named: "SharedExports")
-        let exportURL = exportDirectory.appendingPathComponent("picsew-\(UUID().uuidString).png")
-        let pngData = try stitchedImage.pngData()
+        let artifacts = try stitchedImage.exportArtifacts(options: options)
 
-        if FileManager.default.fileExists(atPath: exportURL.path()) {
-            try? FileManager.default.removeItem(at: exportURL)
+        var urls: [URL] = []
+        urls.reserveCapacity(artifacts.count)
+        for artifact in artifacts {
+            let exportURL = exportDirectory.appendingPathComponent(artifact.fileName)
+            if FileManager.default.fileExists(atPath: exportURL.path()) {
+                try? FileManager.default.removeItem(at: exportURL)
+            }
+            try artifact.data.write(to: exportURL, options: .atomic)
+            urls.append(exportURL)
         }
-
-        try pngData.write(to: exportURL, options: .atomic)
-        return exportURL
+        return urls
     }
 
-    static func saveToPhotoLibrary(_ stitchedImage: PicsewStitchedImage) async throws {
-        let pngData = try stitchedImage.pngData()
+    static func saveToPhotoLibrary(
+        _ stitchedImage: PicsewStitchedImage,
+        options: PicsewExportOptions
+    ) async throws {
+        guard options.format != .pdf else {
+            throw PicsewImageExportError.unsupportedPhotoFormat
+        }
+
+        let artifacts = try stitchedImage.exportArtifacts(options: options)
         let authorizationStatus = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
 
         guard authorizationStatus == .authorized || authorizationStatus == .limited else {
@@ -101,8 +115,13 @@ private enum HostExporter {
 
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             PHPhotoLibrary.shared().performChanges({
-                let request = PHAssetCreationRequest.forAsset()
-                request.addResource(with: .photo, data: pngData, options: nil)
+                for artifact in artifacts {
+                    let request = PHAssetCreationRequest.forAsset()
+                    let resourceOptions = PHAssetResourceCreationOptions()
+                    resourceOptions.uniformTypeIdentifier = artifact.utTypeIdentifier
+                    resourceOptions.originalFilename = artifact.fileName
+                    request.addResource(with: .photo, data: artifact.data, options: resourceOptions)
+                }
             }, completionHandler: { success, error in
                 if let error {
                     continuation.resume(throwing: error)

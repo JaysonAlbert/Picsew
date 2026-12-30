@@ -44,8 +44,14 @@ import {
   isNativeIosApp,
   pickNativeVideo,
   saveImageToPhotos,
+  shareExportFiles,
   shareGeneratedImage,
 } from "./lib/native-media";
+import {
+  exportCanvas,
+  loadCanvasFromImageUrl,
+  type ExportOptions,
+} from "./lib/export-engine";
 import type { ProcessingFailureReason } from "./lib/picsew-utils";
 
 type AppStep = "upload" | "processing" | "preview";
@@ -88,6 +94,10 @@ export default function App() {
   const [videoPreviewUrl, setVideoPreviewUrl] = useState<string | null>(null);
   const [processProgress, setProcessProgress] = useState(0);
   const [generatedImage, setGeneratedImage] = useState<string | null>(null);
+  const [imageDimensions, setImageDimensions] = useState<{
+    width: number;
+    height: number;
+  } | null>(null);
   const [engineStatus, setEngineStatus] = useState<
     "idle" | "loading" | "ready" | "failed"
   >("idle");
@@ -403,6 +413,10 @@ export default function App() {
         resolvedFailureCode = normalizeStitchingFailureCode(result);
         throw new Error(`Screenshot generation failed (${result}).`);
       }
+      const exportedDimensions = {
+        width: canvas.width,
+        height: canvas.height,
+      };
       const exported = await exportCanvasToImageUrl(canvas);
       canvas.width = 0;
       canvas.height = 0;
@@ -418,6 +432,7 @@ export default function App() {
         throw new Error("No screenshot was generated.");
       }
       task?.generated();
+      setImageDimensions(exportedDimensions);
       replaceGeneratedImage(exported.url, exported.objectUrl);
       setCurrentStep("preview");
     } catch (error) {
@@ -486,6 +501,7 @@ export default function App() {
     setVideoPreviewUrl(null);
     setProcessProgress(0);
     replaceGeneratedImage(null, null);
+    setImageDimensions(null);
     setRecordingStatus("checking");
     setVideoMetadata({});
     setProcessingLogs([]);
@@ -494,6 +510,10 @@ export default function App() {
     setProcessingFailureReason(null);
     if (videoRef.current) {
       videoRef.current.src = "";
+    }
+    if (canvasRef.current) {
+      canvasRef.current.width = 0;
+      canvasRef.current.height = 0;
     }
   };
 
@@ -568,6 +588,136 @@ export default function App() {
       else task?.error("export", "export_failed", "share");
       throw error;
     } finally {
+      exportingRef.current = false;
+    }
+  };
+
+  const resolveExportCanvas = async (): Promise<{
+    canvas: HTMLCanvasElement;
+    shouldRelease: boolean;
+  }> => {
+    const retained = canvasRef.current;
+    if (retained && retained.width > 0 && retained.height > 0) {
+      return { canvas: retained, shouldRelease: false };
+    }
+    if (!generatedImage) {
+      throw new Error("No stitched screenshot is available to export.");
+    }
+    const decoded = await loadCanvasFromImageUrl(generatedImage);
+    return { canvas: decoded, shouldRelease: true };
+  };
+
+  const triggerBlobDownload = (blob: Blob, fileName: string) => {
+    const objectUrl = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = objectUrl;
+    link.download = fileName;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+  };
+
+  const blobToDataUrl = (blob: Blob): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === "string") resolve(reader.result);
+        else reject(new Error("Failed to encode image for saving."));
+      };
+      reader.onerror = () =>
+        reject(new Error("Failed to encode image for saving."));
+      reader.readAsDataURL(blob);
+    });
+
+  const handleCustomExport = async (options: ExportOptions) => {
+    if (!generatedImage || exportingRef.current) return;
+    exportingRef.current = true;
+    const task = taskRef.current;
+    task?.requestExport("download");
+
+    let resolved: { canvas: HTMLCanvasElement; shouldRelease: boolean } | null =
+      null;
+    try {
+      resolved = await resolveExportCanvas();
+      const bundle = await exportCanvas(resolved.canvas, options);
+
+      if (canUseNativePhotoSave() && options.format !== "pdf") {
+        for (const file of bundle.files) {
+          const dataUrl = await blobToDataUrl(file.blob);
+          await saveImageToPhotos(dataUrl, file.fileName);
+        }
+        toast.success(t("preview.save.success"));
+      } else if (canUseNativePhotoSave() && options.format === "pdf") {
+        await shareExportFiles(bundle.files, {
+          title: t("preview.share.title"),
+          text: t("preview.share.text"),
+        });
+      } else {
+        triggerBlobDownload(bundle.downloadBlob, bundle.downloadFileName);
+        if (bundle.files.length > 1) {
+          toast.success(
+            t("preview.export.downloadSlicesStarted", {
+              count: bundle.files.length,
+            }),
+          );
+        } else {
+          toast.success(
+            t("preview.export.downloadStarted", {
+              fileName: bundle.downloadFileName,
+            }),
+          );
+        }
+      }
+
+      task?.dispatched("download");
+    } catch (error) {
+      task?.error("export", "export_failed", "download");
+      console.error("Failed to export with custom options:", error);
+      toast.error(t("preview.export.failed"));
+      throw error;
+    } finally {
+      if (resolved?.shouldRelease) {
+        resolved.canvas.width = 0;
+        resolved.canvas.height = 0;
+      }
+      exportingRef.current = false;
+    }
+  };
+
+  const handleCustomShare = async (options: ExportOptions) => {
+    if (!generatedImage || exportingRef.current) return;
+    exportingRef.current = true;
+    const task = taskRef.current;
+    task?.requestExport("share");
+
+    let resolved: { canvas: HTMLCanvasElement; shouldRelease: boolean } | null =
+      null;
+    try {
+      resolved = await resolveExportCanvas();
+      const bundle = await exportCanvas(resolved.canvas, options);
+      await shareExportFiles(bundle.files, {
+        title: t("preview.share.title"),
+        text: t("preview.share.text"),
+        fallbackZip:
+          bundle.files.length > 1
+            ? {
+                fileName: bundle.downloadFileName,
+                blob: bundle.downloadBlob,
+              }
+            : undefined,
+      });
+      task?.dispatched("share");
+    } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") {
+        task?.cancel("share_cancelled");
+      } else {
+        task?.error("export", "export_failed", "share");
+      }
+      throw error;
+    } finally {
+      if (resolved?.shouldRelease) {
+        resolved.canvas.width = 0;
+        resolved.canvas.height = 0;
+      }
       exportingRef.current = false;
     }
   };
@@ -762,8 +912,11 @@ export default function App() {
         ) : (
           <PreviewView
             imageUrl={generatedImage!}
+            imageDimensions={imageDimensions ?? undefined}
             onDownload={handleDownload}
             onShare={handleShare}
+            onCustomExport={handleCustomExport}
+            onCustomShare={handleCustomShare}
             onReset={handleReset}
             isNativeSave={canUseNativePhotoSave()}
           />

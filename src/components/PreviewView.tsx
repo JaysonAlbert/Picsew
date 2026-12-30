@@ -5,6 +5,7 @@ import {
   Copy,
   Download,
   Share2,
+  SlidersHorizontal,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
@@ -12,14 +13,22 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { Button } from "./ui/button";
 import { Card } from "./ui/card";
+import { ExportOptionsSheet } from "./ExportOptionsSheet";
 import { ImageWithFallback } from "./figma/ImageWithFallback";
+import {
+  DEFAULT_EXPORT_OPTIONS,
+  type ExportOptions,
+} from "../lib/export-engine";
 import { shareGeneratedImage, supportsImageSharing } from "../lib/native-media";
 
 interface PreviewViewProps {
   imageUrl: string;
+  imageDimensions?: { width: number; height: number };
   onDownload: () => Promise<void> | void;
   onReset: () => void;
   onShare?: () => Promise<void>;
+  onCustomExport?: (options: ExportOptions) => Promise<void>;
+  onCustomShare?: (options: ExportOptions) => Promise<void>;
   isNativeSave?: boolean;
 }
 
@@ -34,9 +43,12 @@ function canCopyImageToClipboard(): boolean {
 
 export function PreviewView({
   imageUrl,
+  imageDimensions,
   onDownload,
   onReset,
   onShare,
+  onCustomExport,
+  onCustomShare,
   isNativeSave = false,
 }: PreviewViewProps) {
   const { t } = useTranslation();
@@ -45,6 +57,21 @@ export function PreviewView({
   const [zoom, setZoom] = useState(1);
   const [copied, setCopied] = useState(false);
   const [shareFailed, setShareFailed] = useState(false);
+  const [isExportSheetOpen, setIsExportSheetOpen] = useState(false);
+  const [exportOptions, setExportOptions] = useState<ExportOptions>(
+    DEFAULT_EXPORT_OPTIONS,
+  );
+  const [isExporting, setIsExporting] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const [detectedDimensions, setDetectedDimensions] = useState<{
+    width: number;
+    height: number;
+  } | null>(null);
+
+  const effectiveWidth =
+    imageDimensions?.width ?? detectedDimensions?.width ?? 720;
+  const effectiveHeight =
+    imageDimensions?.height ?? detectedDimensions?.height ?? 1280;
 
   useEffect(() => {
     setCanCopy(canCopyImageToClipboard());
@@ -94,6 +121,47 @@ export function PreviewView({
       if (!(error instanceof Error && error.name === "AbortError")) {
         setShareFailed(true);
       }
+    }
+  };
+
+  const handleSheetDownload = async (options: ExportOptions) => {
+    setExportError(null);
+    setIsExporting(true);
+    try {
+      if (onCustomExport) {
+        await onCustomExport(options);
+      } else {
+        await onDownload();
+      }
+      setIsExportSheetOpen(false);
+    } catch {
+      setExportError(t("preview.export.failed"));
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const handleSheetShare = async (options: ExportOptions) => {
+    if (!canShare) {
+      toast.error(t("preview.share.unsupported"));
+      return;
+    }
+
+    setExportError(null);
+    setIsExporting(true);
+    try {
+      if (onCustomShare) {
+        await onCustomShare(options);
+      } else {
+        await handleShare();
+      }
+      setIsExportSheetOpen(false);
+    } catch (error) {
+      if (!(error instanceof Error && error.name === "AbortError")) {
+        setExportError(t("preview.share.failed"));
+      }
+    } finally {
+      setIsExporting(false);
     }
   };
 
@@ -154,6 +222,15 @@ export function PreviewView({
             alt={t("preview.result.alt")}
             className="product-image"
             data-zoom={zoom}
+            onLoad={(event) => {
+              const target = event.currentTarget;
+              if (target.naturalWidth > 0 && target.naturalHeight > 0) {
+                setDetectedDimensions({
+                  width: target.naturalWidth,
+                  height: target.naturalHeight,
+                });
+              }
+            }}
           />
         </div>
       </Card>
@@ -181,6 +258,23 @@ export function PreviewView({
                 ? t("preview.actions.save")
                 : t("preview.actions.download")}
             </span>
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            data-testid="preview-export-options-btn"
+            aria-label={t("preview.actions.exportOptions")}
+            aria-haspopup="dialog"
+            aria-expanded={isExportSheetOpen}
+            onClick={() => {
+              setShareFailed(false);
+              setExportError(null);
+              setIsExportSheetOpen(true);
+            }}
+            className="app-secondary-action product-dock-action product-dock-tonal"
+          >
+            <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
+            <span>{t("preview.actions.exportOptionsShort")}</span>
           </Button>
           {canCopy && !isNativeSave && (
             <Button
@@ -213,6 +307,22 @@ export function PreviewView({
           )}
         </div>
       </div>
+      <ExportOptionsSheet
+        open={isExportSheetOpen}
+        onClose={() => setIsExportSheetOpen(false)}
+        options={exportOptions}
+        onChange={(next) => {
+          setExportError(null);
+          setExportOptions(next);
+        }}
+        imageWidth={effectiveWidth}
+        imageHeight={effectiveHeight}
+        canShare={canShare}
+        isExporting={isExporting}
+        errorMessage={exportError}
+        onDownload={handleSheetDownload}
+        onShare={handleSheetShare}
+      />
     </div>
   );
 }

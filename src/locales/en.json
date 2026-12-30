@@ -297,6 +297,8 @@
     "actions": {
       "download": "Save image",
       "save": "Save to Photos",
+      "exportOptions": "Export options",
+      "exportOptionsShort": "Export",
       "copy": "Copy",
       "copied": "Copied",
       "share": "Share",
@@ -304,6 +306,41 @@
       "new": "New",
       "zoomIn": "Zoom to 2×",
       "zoomOut": "Fit width"
+    },
+    "export": {
+      "title": "Export options",
+      "close": "Close export options",
+      "formatLabel": "Format",
+      "formats": {
+        "png": "PNG",
+        "jpg": "JPG",
+        "pdf": "PDF"
+      },
+      "helpers": {
+        "png": "Lossless crispness for text & UI",
+        "jpg": "Smaller file for messaging apps",
+        "pdf": "Document ready for filing & sharing"
+      },
+      "qualityLabel": "Quality",
+      "estimatedSize": "{{quality}}% · Est. {{size}}",
+      "layoutLabel": "Layout",
+      "layout": {
+        "single": "Single image",
+        "slices": "Split into slices",
+        "singlePage": "Single page",
+        "paginatedA4": "Paginated A4"
+      },
+      "sliceCount_one": "{{count}} slice",
+      "sliceCount_other": "{{count}} slices",
+      "pageCount_one": "A4 · {{count}} page",
+      "pageCount_other": "A4 · {{count}} pages",
+      "saveImage": "Save {{format}}",
+      "saveSlices_one": "Save {{count}} slice",
+      "saveSlices_other": "Save {{count}} slices",
+      "exporting": "Exporting…",
+      "downloadStarted": "Saved {{fileName}}.",
+      "downloadSlicesStarted": "Saved {{count}} slices as ZIP.",
+      "failed": "Couldn’t export screenshot. Please try again."
     },
     "copy": {
       "success": "Screenshot copied to clipboard.",
