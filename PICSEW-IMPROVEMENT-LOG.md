@@ -146,3 +146,25 @@
 
 - 实际改动 — 基于 `977a462`。`.github/workflows/deploy.yml` 与 `.github/workflows/ios-native-harness.yml` 在 `on:` 后添加顶层 `concurrency` 配置，使用 `group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}` 与 `cancel-in-progress: ${{ github.event_name == 'pull_request' }}`。`src/lib/deploy-workflow.test.ts` 新增工作流并发契约断言，校验两个工作流的顶层 `concurrency` 块位置及表达式。
 - 结果与证据 — YAML 解析校验两个工作流均通过。`npm run test:unit` 18 文件 88/88 通过（含 `src/lib/deploy-workflow.test.ts` 6/6）。`node --test scripts/agent/check-improvement-log.test.mjs` 3/3 通过。`npm run typecheck`、`npm run lint`（0 错误，7 条既有警告）与 `npm run build` 均通过。实际 GitHub Actions 取消行为需在 PR 推送后由 CI 运行时确认。
+
+## 2026-12-30 · ci-playwright-cache-01 · 改动前
+
+- 问题与原因 — `ci-playwright-cache`。`.github/workflows/deploy.yml` 每次 PR 和 push 都无缓存执行 `npx playwright install --with-deps chromium webkit`，即使 `package-lock.json` 已锁定 `@playwright/test` `1.51.0`；近 4 次运行每次耗费 43s–61s（占总耗时 16.5%–25.7%）重复下载相同浏览器二进制文件。拟在 `npm ci` 后读取锁定的 Playwright 版本，通过 `actions/cache@v4` 精确缓存 `~/.cache/ms-playwright`（不配置宽泛 `restore-keys`），命中缓存时仅执行 `npx playwright install-deps chromium webkit` 安装系统依赖，未命中时回退完整下载安装。
+- 预期 — 缓存键随 `runner.os`、`chromium-webkit` 和锁定版本号精确变化，升级 Playwright 时不会误用旧浏览器；缓存命中时跳过二进制下载但仍补齐 Ubuntu 系统库；不改变 typecheck、lint、单测、E2E 与原子发布步骤。
+- 环境 — 基线 `977a462`，本地 Node 20 与 GitHub Actions `ubuntu-24.04` 工作流配置，通过 `deploy-workflow.test.ts` 契约测试、项目检查与构建验证。
+
+## 2026-12-30 · ci-playwright-cache-01 · 评估后
+
+- 实际改动 — 基于 `977a462`。`.github/workflows/deploy.yml` 在 `Install dependencies` 后新增 `Read Playwright version` 步骤读取 `package-lock.json` 中 `packages["node_modules/@playwright/test"].version` 并写入 `$GITHUB_OUTPUT`，新增 `Cache Playwright browsers`（`actions/cache@v4` 缓存 `~/.cache/ms-playwright`，无 `restore-keys`），并将安装拆分为缓存未命中时的 `npx playwright install --with-deps chromium webkit` 与缓存命中时的 `npx playwright install-deps chromium webkit`。`src/lib/deploy-workflow.test.ts` 增加 Playwright 缓存契约测试，校验版本读取、缓存配置、步骤顺序和命中/未命中分支。
+- 结果与证据 — 本地执行版本提取命令输出 `version=1.51.0`；`node --test scripts/agent/check-improvement-log.test.mjs` 3/3 通过；`npm run typecheck` 零错误；`npm run lint` 零错误、7 条既有警告；`npm run test:unit` 18 文件 89/89 通过（含 `deploy-workflow.test.ts` 7/7）；`npm run build` 成功。GitHub Actions 真实缓存命中耗时收益需在 PR 合入后的连续 CI 运行中观测；沙箱环境无本地私有录屏，未运行私有录屏视频门禁。
+
+## 2026-12-30 · ci-playwright-cache-02 · 改动前
+
+- 问题与原因 — `ci-playwright-cache`。合入最新 `origin/main`（`cbf8df1`，PR #65）后，`.github/workflows/deploy.yml` 已拆分为无浏览器的 `verify-core`、三引擎矩阵 `verify-browsers`（`chromium`、`firefox`、`mobile-webkit`）与 `deploy`。原 `ci-playwright-cache-01` 的缓存步骤留在 `verify-core` 冲突位置将不再服务于实际浏览器安装；拟将 Playwright 版本读取、精确缓存与缓存命中/未命中安装拆分迁移至 `verify-browsers`，按 `${{ matrix.install }}` 独立分键，并同步更新 `src/lib/deploy-workflow.test.ts` 契约测试。
+- 预期 — `verify-core` 保持无浏览器；`verify-browsers` 三个矩阵任务各自按 `playwright-${{ runner.os }}-${{ matrix.install }}-${{ steps.playwright-version.outputs.version }}` 精确缓存 `~/.cache/ms-playwright`（无 `restore-keys`），缓存命中时仅运行 `npx playwright install-deps ${{ matrix.install }}`，未命中时运行 `npx playwright install --with-deps ${{ matrix.install }}`；所有单测、类型检查、lint、构建与日志检查通过。
+- 环境 — 合并基线 `cbf8df1`（`origin/main`）与 PR #75 `f8421ef`，本地 Node 20 与 `ubuntu-24.04` 工作流配置，通过 YAML 解析、契约单测、项目检查与构建验证。
+
+## 2026-12-30 · ci-playwright-cache-02 · 评估后
+
+- 实际改动 — 合并 `origin/main`（`cbf8df1`）并解决冲突：在 `.github/workflows/deploy.yml` 中移除 `verify-core` 的冲突 Playwright 缓存步骤，在 `verify-browsers` 的 `Install dependencies` 后新增 `Read Playwright version`、`Cache Playwright browser (${{ matrix.install }})`（`actions/cache@v4` 精确缓存 `~/.cache/ms-playwright`，键为 `playwright-${{ runner.os }}-${{ matrix.install }}-${{ steps.playwright-version.outputs.version }}`，无 `restore-keys`）以及按 `cache-hit` 分支的 `Install Playwright browser (${{ matrix.install }})` 与 `Install Playwright OS dependencies (${{ matrix.install }})`；在 `src/lib/deploy-workflow.test.ts` 中将 Playwright 缓存契约测试范围限定到 `verify-browsers` 作业并校验矩阵键与步骤顺序。
+- 结果与证据 — `js-yaml` 解析 `.github/workflows/deploy.yml` 通过（`verify-core`、`verify-browsers`、`deploy`）；`node --test scripts/agent/check-improvement-log.test.mjs` 3/3 通过；`npm run typecheck` 零错误；`npm run lint` 零错误（7 条既有警告）；`npm run test:unit` 18 文件 105/105 通过（含 `deploy-workflow.test.ts` 9/9）；`npm run build` 成功（`10.69s`）。沙箱环境未安装 `ffmpeg`/`ffprobe` 且无私有录屏，未在本地运行 `npm run test:video:gate`，将由 GitHub Actions `verify-core` 与 `verify-browsers` 矩阵验证。
