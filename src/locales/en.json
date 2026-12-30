@@ -166,6 +166,33 @@
       "recording": "Choose another recording your browser can play.",
       "engine": "Couldn’t load the screenshot engine. Reload the page, then choose your recording again.",
       "generation": "Couldn’t create a screenshot. Try again or choose another recording.",
+      "reportIssue": "Report issue",
+      "causes": {
+        "insufficient_frames": {
+          "title": "Recording is too short",
+          "guidance": "Record a slightly longer scroll so there are enough frames to stitch, then try again."
+        },
+        "no_scrolling_motion": {
+          "title": "No scrolling motion detected",
+          "guidance": "Record a steady vertical scroll with visible overlap, then try again."
+        },
+        "no_usable_keyframes": {
+          "title": "Couldn’t find clear frames to stitch",
+          "guidance": "Keep the page steady while scrolling without covering the screen, then try again."
+        },
+        "unreliable_overlap": {
+          "title": "Scrolling moved too fast to align",
+          "guidance": "Scroll more slowly so consecutive frames overlap clearly, then try again."
+        },
+        "media_decode_failed": {
+          "title": "Couldn’t read frames from this recording",
+          "guidance": "Export or re-record as a standard MP4 or MOV video, then try again."
+        },
+        "unexpected_stitching_failure": {
+          "title": "Couldn’t create a screenshot",
+          "guidance": "Try again, choose another recording, or report the issue with logs attached."
+        }
+      },
       "reasons": {
         "no_scrolling_area": "No clear scrolling content was found. Record while scrolling smoothly through the page.",
         "unverified_overlap": "Scrolling moved too quickly or jumped without overlap. Try scrolling more slowly and record again.",

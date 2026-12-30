@@ -1,7 +1,9 @@
 import type { VideoSelectionSource } from "../lib/analytics-events";
 import type { ProcessingFailureReason } from "../lib/picsew-utils";
+import type { StitchingFailureCode } from "../lib/stitching-errors";
 import { useEffect, useRef, useState, type Ref } from "react";
 import {
+  AlertCircle,
   Check,
   FolderOpen,
   Images,
@@ -30,7 +32,9 @@ interface VideoUploadProps {
   engineStatus: "idle" | "loading" | "ready" | "failed";
   recordingStatus: "checking" | "ready" | "unreadable";
   generationFailed?: boolean;
+  failureCode?: StitchingFailureCode | null;
   generationFailureReason?: ProcessingFailureReason | null;
+  onReportIssue?: () => void;
   videoPickerRef?: Ref<HTMLButtonElement>;
   onReload?: () => void;
   supportsNativeImport?: boolean;
@@ -80,7 +84,9 @@ export function VideoUpload({
   engineStatus,
   recordingStatus,
   generationFailed = false,
+  failureCode = null,
   generationFailureReason = null,
+  onReportIssue,
   videoPickerRef,
   onReload,
   supportsNativeImport = false,
@@ -132,19 +138,26 @@ export function VideoUpload({
   const engineFailed = engineStatus === "failed";
   const recordingUnreadable =
     !!selectedVideo && recordingStatus === "unreadable";
-  const feedback = engineFailed
+  const resolvedFailureCode: StitchingFailureCode | null =
+    failureCode ?? (generationFailed ? "unexpected_stitching_failure" : null);
+  const hasGenerationFailure = resolvedFailureCode !== null;
+  const isStitchingErrorBanner =
+    !engineFailed && !recordingUnreadable && hasGenerationFailure;
+  const staticFeedbackKey = engineFailed
     ? "upload.errors.engine"
     : recordingUnreadable
       ? "upload.errors.recording"
-      : generationFailed
-        ? generationFailureReason && generationFailureReason !== "unknown"
-          ? `upload.errors.reasons.${generationFailureReason}`
-          : "upload.errors.generation"
+      : null;
+  const errorBannerGuidanceKey =
+    generationFailureReason === "output_too_large"
+      ? "upload.errors.reasons.output_too_large"
+      : resolvedFailureCode
+        ? `upload.errors.causes.${resolvedFailureCode}.guidance`
         : null;
   const actionLabel =
     selectedVideo && !recordingUnreadable && !canCreate
       ? "upload.loadingResources"
-      : generationFailed && !recordingUnreadable
+      : hasGenerationFailure && !recordingUnreadable
         ? "upload.retryProcessing"
         : "upload.startProcessing";
 
@@ -406,10 +419,46 @@ export function VideoUpload({
         <span>{t("upload.localProcessingHint")}</span>
       </p>
       <div data-testid="upload-action-tray" className="app-actions-tray">
-        {feedback && (
-          <p role="alert" className="product-action-feedback">
-            {t(feedback)}
-          </p>
+        {isStitchingErrorBanner && resolvedFailureCode ? (
+          <div
+            role="alert"
+            data-testid="upload-error-banner"
+            data-failure-code={resolvedFailureCode}
+            className="product-error-banner"
+          >
+            <AlertCircle
+              className="product-error-banner-icon"
+              aria-hidden="true"
+            />
+            <div className="product-error-banner-body">
+              <p className="product-error-banner-title">
+                {t(`upload.errors.causes.${resolvedFailureCode}.title`)}
+              </p>
+              <p className="product-error-banner-guidance">
+                {t(
+                  errorBannerGuidanceKey ??
+                    `upload.errors.causes.${resolvedFailureCode}.guidance`,
+                )}
+              </p>
+              {onReportIssue && (
+                <button
+                  type="button"
+                  onClick={onReportIssue}
+                  data-testid="upload-report-issue"
+                  className="product-error-banner-report"
+                >
+                  <span>{t("upload.errors.reportIssue")}</span>
+                  <span aria-hidden="true">→</span>
+                </button>
+              )}
+            </div>
+          </div>
+        ) : (
+          staticFeedbackKey && (
+            <p role="alert" className="product-action-feedback">
+              {t(staticFeedbackKey)}
+            </p>
+          )
         )}
         <div className="product-primary-row">
           <Button
@@ -417,9 +466,13 @@ export function VideoUpload({
             disabled={!engineFailed && !canCreate}
             className="app-primary-action"
           >
-            {canCreate && !engineFailed && (
-              <Sparkles className="h-4 w-4" aria-hidden="true" />
-            )}
+            {canCreate &&
+              !engineFailed &&
+              (hasGenerationFailure && !recordingUnreadable ? (
+                <RefreshCw className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <Sparkles className="h-4 w-4" aria-hidden="true" />
+              ))}
             <span>{t(engineFailed ? "upload.reloadPage" : actionLabel)}</span>
           </Button>
           {selectedVideo && (
