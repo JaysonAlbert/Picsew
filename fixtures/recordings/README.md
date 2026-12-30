@@ -58,17 +58,28 @@ The full `npm run test:e2e:video` suite also includes them. Each case compares
 overlapping bands of text with the original recording at measured resting
 positions and checks the footer and total height.
 
-## Required local gate
+## Required gate
 
-Run `npm run test:video:gate` before merging. Husky runs the same command
-after lint-staged before each commit. It starts a dedicated server on port
-3002, requires installed Chrome with HEVC support and Playwright Chromium and
-WebKit, and writes ignored evidence under `test-results/video-gate/`.
+Run `npm run test:video:gate` before merging. Husky runs the same browser-free
+command (Vitest + Node + FFmpeg + real OpenCV.js WASM) after `lint-staged`
+before each commit, natively decoding HEVC without launching a browser. Use
+`npm run test:video:gate:browser` / `npm run test:video:compare` for isolated
+Chrome/Chromium/WebKit cross-decoder checks and timing/memory comparisons.
 
 Keep `demo5.mp4` at the checkout root and the three private originals in
 `fixtures/recordings/`. Linked worktrees can read these ignored files from
-the main checkout. Missing samples, skipped cases and untested videos under
+the main checkout. Set `PICSEW_REQUIRE_PRIVATE_VIDEOS=1` to fail if any private
+recording is missing. Missing samples, skipped cases and untested videos under
 the root or `fixtures/` fail the gate. Register new cases with a `video`
 annotation containing the repository-relative path and verify their content.
-Public CI runs synthetic tests without private recordings. See
-[web scroll continuity](../../docs/features/web-scroll-continuity.md).
+
+In GitHub Actions (`verify-core`), store the 4 original un-transcoded files in a
+private repository (default: `<owner>/picsew-private-fixtures`, overridable via
+`vars.PRIVATE_FIXTURES_REPO`) and configure either `PRIVATE_FIXTURES_DEPLOY_KEY`
+(recommended, read-only Deploy Key) or `PRIVATE_FIXTURES_TOKEN` (read-only
+Fine-grained PAT). When either secret is present, CI checks out the private repo
+with `persist-credentials: false`, enforces `PICSEW_REQUIRE_PRIVATE_VIDEOS=1`,
+and removes all private files in an `if: always()` step without uploading them
+as artifacts. External fork PRs without credentials verify the 17 public videos.
+See [browser-free video gate](../../docs/features/browser-free-video-gate.md)
+and [web scroll continuity](../../docs/features/web-scroll-continuity.md).

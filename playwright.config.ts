@@ -51,7 +51,10 @@ export default defineConfig({
             : { ...devices["Desktop Chrome"] },
         },
         ...(!enableVideoE2E
-          ? [{ name: "mobile-webkit", use: { ...devices["iPhone 13"] } }]
+          ? [
+              { name: "firefox", use: { ...devices["Desktop Firefox"] } },
+              { name: "mobile-webkit", use: { ...devices["iPhone 13"] } },
+            ]
           : []),
       ],
   webServer: {

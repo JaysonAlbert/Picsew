@@ -45,3 +45,40 @@ export function getErrorMessage(error: unknown, cv?: any): string {
   }
   return errorMessage;
 }
+
+export type ProcessingFailureReason =
+  | "no_scrolling_area"
+  | "unverified_overlap"
+  | "ambiguous_periodic_content"
+  | "conflicting_trajectory"
+  | "seam_verification_failed"
+  | "output_too_large"
+  | "unknown";
+
+export class ProcessingError extends Error {
+  constructor(
+    public readonly reason: ProcessingFailureReason,
+    message: string,
+  ) {
+    super(message);
+    this.name = "ProcessingError";
+  }
+}
+
+export function checkCanvasLimits(
+  width: number,
+  height: number,
+  isLikelyIOS: boolean,
+): boolean {
+  if (
+    !Number.isFinite(width) ||
+    !Number.isFinite(height) ||
+    width <= 0 ||
+    height <= 0
+  ) {
+    return false;
+  }
+  const maxEdge = 32_767;
+  const maxArea = isLikelyIOS ? 16_000_000 : 250_000_000;
+  return width <= maxEdge && height <= maxEdge && width * height <= maxArea;
+}
