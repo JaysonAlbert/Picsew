@@ -1,9 +1,12 @@
 import { Check, Lock } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { Button } from "./ui/button";
 import { Card } from "./ui/card";
 
 interface ProcessingViewProps {
   progress: number;
+  onCancel?: () => void;
+  isCancelling?: boolean;
 }
 
 const MILESTONES = [
@@ -13,7 +16,11 @@ const MILESTONES = [
   { key: "stitch", start: 85, doneAt: 100 },
 ] as const;
 
-export function ProcessingView({ progress }: ProcessingViewProps) {
+export function ProcessingView({
+  progress,
+  onCancel,
+  isCancelling = false,
+}: ProcessingViewProps) {
   const { t } = useTranslation();
   const value = Number.isFinite(progress)
     ? Math.min(100, Math.max(0, Math.round(progress)))
@@ -141,6 +148,20 @@ export function ProcessingView({ progress }: ProcessingViewProps) {
               <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>{t("processing.keepOpen")}</span>
             </p>
+            {onCancel && (
+              <Button
+                type="button"
+                variant="outline"
+                data-testid="processing-cancel-button"
+                className="product-processing-cancel"
+                disabled={isCancelling}
+                onClick={onCancel}
+              >
+                {t(
+                  isCancelling ? "processing.cancelling" : "processing.cancel",
+                )}
+              </Button>
+            )}
           </div>
         </div>
       </Card>

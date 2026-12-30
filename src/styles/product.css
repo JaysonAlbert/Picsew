@@ -962,6 +962,30 @@ body {
   line-height: 1.35;
 }
 
+.product-processing-cancel {
+  min-width: 108px;
+  min-height: 42px;
+  margin-top: 6px;
+  padding: 0 24px;
+  border-radius: 9999px;
+  border: 1px solid var(--product-line);
+  background: var(--product-surface);
+  color: var(--product-ink);
+  font-size: 0.875rem;
+  font-weight: 600;
+  box-shadow: none;
+}
+
+.product-processing-cancel:hover:not(:disabled) {
+  background: var(--m3-surface-container);
+  color: var(--product-ink);
+}
+
+.product-processing-cancel:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
 /* Preview base */
 .product-preview-stage {
   padding: 0;
@@ -1121,9 +1145,16 @@ body {
   box-shadow: none;
 }
 
-.product-shell .app-utility-menu-button:hover {
+.product-shell .app-utility-menu-button:hover:not(:disabled) {
   background: var(--m3-surface-high);
   color: var(--m3-on-secondary-container);
+}
+
+.product-shell .app-utility-menu-button:disabled {
+  background: var(--m3-surface-low);
+  color: var(--product-muted);
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .app-secondary-back {
@@ -1690,25 +1721,30 @@ body {
     max-width: 640px;
     margin-inline: auto;
     min-height: 0;
-    padding: 26px 24px 22px;
+    padding: 20px 24px 18px;
     margin-bottom: 0;
   }
 
   .product-shell:not(.ios-app-shell) .product-processing-layout {
-    gap: 14px;
+    gap: 10px;
   }
 
   .product-shell:not(.ios-app-shell) .product-progress {
-    width: 112px;
-    height: 112px;
+    width: 104px;
+    height: 104px;
   }
 
   .product-shell:not(.ios-app-shell) .product-progress-pct {
-    font-size: 1.875rem;
+    font-size: 1.75rem;
   }
 
   .product-shell:not(.ios-app-shell) .product-processing-info {
-    gap: 12px;
+    gap: 10px;
+  }
+
+  .product-shell:not(.ios-app-shell) .product-processing-cancel {
+    min-height: 38px;
+    margin-top: 2px;
   }
 
   .product-shell:not(.ios-app-shell) .product-progress-stage {

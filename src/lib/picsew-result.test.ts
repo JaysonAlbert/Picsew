@@ -110,4 +110,113 @@ describe("processing result contract", () => {
       "unexpected_stitching_failure",
     );
   });
+
+  it("aborts immediately when passed an already-aborted signal", async () => {
+    const controller = new AbortController();
+    controller.abort();
+
+    await expect(
+      processVideo(
+        {} as HTMLVideoElement,
+        vi.fn(),
+        {} as HTMLCanvasElement,
+        vi.fn(),
+        "v1",
+        undefined,
+        controller.signal,
+      ),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    expect(getCV).not.toHaveBeenCalled();
+  });
+
+  it("stops within one frame seek and deletes all allocated OpenCV Mats when aborted mid-extraction", async () => {
+    const controller = new AbortController();
+    const allocatedMats: Array<{ deleted: boolean; delete: () => void }> = [];
+    const makeMat = () => {
+      const mat = {
+        deleted: false,
+        delete: vi.fn(() => {
+          mat.deleted = true;
+        }),
+      };
+      allocatedMats.push(mat);
+      return mat;
+    };
+
+    getCV.mockResolvedValue({
+      Mat: vi.fn(() => makeMat()),
+      Size: vi.fn(),
+      INTER_AREA: 3,
+      COLOR_RGBA2GRAY: 6,
+      matFromImageData: vi.fn(() => makeMat()),
+      resize: vi.fn(),
+      cvtColor: vi.fn(),
+      imshow: vi.fn(),
+    });
+    vi.stubGlobal("HTMLMediaElement", { HAVE_METADATA: 1 });
+    vi.stubGlobal("document", {
+      createElement: () => ({
+        width: 0,
+        height: 0,
+        getContext: () => ({
+          clearRect: vi.fn(),
+          drawImage: vi.fn(),
+          getImageData: () => ({ data: new Uint8ClampedArray([1, 2, 3, 255]) }),
+        }),
+      }),
+    });
+
+    let seekCount = 0;
+    const listeners = new Map<string, Set<EventListener>>();
+    const video = {
+      readyState: 1,
+      duration: 5, // 30 target frames at 6 fps
+      videoWidth: 10,
+      videoHeight: 10,
+      muted: false,
+      pause: vi.fn(),
+      addEventListener: vi.fn((type: string, cb: EventListener) => {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type)!.add(cb);
+      }),
+      removeEventListener: vi.fn((type: string, cb: EventListener) => {
+        listeners.get(type)?.delete(cb);
+      }),
+      set currentTime(_value: number) {
+        seekCount += 1;
+        if (seekCount === 2) {
+          // Abort while the 2nd seek is in flight
+          queueMicrotask(() => controller.abort());
+          return;
+        }
+        queueMicrotask(() => {
+          for (const cb of [...(listeners.get("seeked") ?? [])]) {
+            listeners.get("seeked")?.delete(cb);
+            cb(new Event("seeked"));
+          }
+        });
+      },
+    } as unknown as HTMLVideoElement;
+
+    const progressUpdates: number[] = [];
+    await expect(
+      processVideo(
+        video,
+        vi.fn(),
+        {} as HTMLCanvasElement,
+        (p) => progressUpdates.push(p),
+        "v1",
+        undefined,
+        controller.signal,
+      ),
+    ).rejects.toMatchObject({ name: "AbortError" });
+
+    // Stopped immediately on the 2nd seek instead of running all 30 frames
+    expect(seekCount).toBe(2);
+    // All Mats created during the 1st frame must be freed
+    expect(allocatedMats.length).toBeGreaterThan(0);
+    expect(allocatedMats.every((mat) => mat.deleted)).toBe(true);
+    // Seek listeners must be cleaned up on abort
+    expect(listeners.get("seeked")?.size ?? 0).toBe(0);
+  });
 });

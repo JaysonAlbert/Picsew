@@ -17,6 +17,8 @@
     },
     "menu": {
       "open": "打开菜单",
+      "locked": "拼接过程中菜单已锁定",
+      "lockedTitle": "拼接运行期间暂不支持切换导航",
       "title": "工具菜单",
       "description": "反馈、外观、语言和使用说明都在这里。",
       "guide": "查看使用说明"
@@ -244,7 +246,10 @@
       "stitch": "拼接长截图"
     },
     "waitMessage": "请稍候，处理时间会受到视频长度和内容复杂度影响。",
-    "keepOpen": "生成过程中请保持当前页面开启。"
+    "keepOpen": "生成过程中请保持当前页面开启。",
+    "cancel": "取消",
+    "cancelling": "正在取消…",
+    "cancelled": "已取消拼接，当前录屏仍保留。"
   },
   "preview": {
     "complete": {

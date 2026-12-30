@@ -21,5 +21,21 @@ describe("ProcessingView", () => {
     expect(markup).toContain("processing.milestones.select");
     expect(markup).toContain("processing.title");
     expect(markup).toContain("processing.keepOpen");
+    expect(markup).not.toContain('data-testid="processing-cancel-button"');
+  });
+
+  it("renders a cancel button when onCancel is provided and reflects isCancelling state", () => {
+    const idleMarkup = renderToStaticMarkup(
+      <ProcessingView progress={42} onCancel={() => undefined} />,
+    );
+    expect(idleMarkup).toContain('data-testid="processing-cancel-button"');
+    expect(idleMarkup).toContain("processing.cancel");
+    expect(idleMarkup).not.toContain('disabled=""');
+
+    const cancellingMarkup = renderToStaticMarkup(
+      <ProcessingView progress={42} onCancel={() => undefined} isCancelling />,
+    );
+    expect(cancellingMarkup).toContain("processing.cancelling");
+    expect(cancellingMarkup).toContain('disabled=""');
   });
 });

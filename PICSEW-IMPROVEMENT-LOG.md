@@ -223,3 +223,25 @@
 
 - 实际改动 — 在 `src/lib/stitching-errors.ts` 新增 `mapProcessingFailureReasonToCode` 映射 `ProcessingFailureReason` 到 `StitchingFailureCode`；在 `src/lib/scroll-trajectory.ts` 保留主分支 V2 位姿图改进与 `ProcessingError`；在 `src/lib/picsew.ts` 融合 `FrameSource`、`createBrowserVideoFrameSource`、`stitchFrameSourceToMat`、`processFrameSource` 与 `processVideo` 的类型化返回值及 `onFailureReason` 回调；在 `src/App.tsx`、`src/components/VideoUpload.tsx`、`src/locales/en.json`、`src/locales/zh.json` 保留内联错误横幅与 `Report issue` 入口并兼容 `output_too_large` 提示；更新 `src/lib/scroll-v2.test.ts` 中 `processVideo` 返回状态断言。
 - 结果与证据 — `npm run check` 零错误（7 条既有 Playwright 警告），`npm run test:unit` 18 文件 107/107 通过，`npm run build` 成功，`node --test scripts/agent/check-improvement-log.test.mjs` 3/3 通过，`npm run ios:harness:check` 通过，`PICSEW_VIDEO_E2E=1 npx playwright test e2e/analytics.spec.ts e2e/web-ui.spec.ts` 28/28 通过。
+
+## 2026-12-30 · processing-cancellation-01 · 改动前
+
+- 问题与原因 — `processing-cancellation`。Web 和原生 iOS 在拼接处理期间均未提供取消按钮，也未向流水线传递取消信号；同时处理页仍允许打开反馈/指南导航，导致用户选错视频或处理变慢时只能强退或刷新，或跳转反馈页后后台继续运行并令上传页按钮长期禁用。拟在 Web 使用 `AbortController`/`AbortSignal`、在 iOS 使用可取消 `Task` 与 `Task.checkCancellation()` 实现一键协作取消，释放中间内存并在处理期间锁定次级导航。详见 `docs/features/cooperative-processing-cancellation.md`。
+- 预期 — Web 和 iOS 处理中点击“取消”可在单帧/单阶段边界内中止任务，清理 OpenCV `Mat` 与画布/结果缓存，抑制迟到回调，回到上传页并保留已选视频与可用状态，显示中性取消提示而非错误告警；处理中无法进入反馈或引导页；既有拼接输出与基线测试保持不变。
+- 环境 — 基线 `main`，Linux 沙盒 Node 22 + Vitest + Playwright + ESLint/TypeScript 验证 Web 端，并补充原生 iOS 取消、过时回调抑制与导航锁定的 Swift 单元测试（沙盒无 Xcode，Swift 编测由 macOS CI 校验）。
+
+## 2026-12-30 · processing-cancellation-01 · 评估后
+
+- 实际改动 — 基于 `main` 完成文档 `docs/features/cooperative-processing-cancellation.md`。Web 端在 `src/lib/picsew.ts` 为 `processVideo`、`extractFrames`、`seekTo`、`readVideoFrame` 及各拼接阶段接入 `AbortSignal` 协作取消并确保 `finally` 释放全部 OpenCV `Mat`；`src/App.tsx` 按次创建 `AbortController`、抑制过期回调、清理画布并在取消时弹出中性提示返回上传页同时锁定导航；`src/components/ProcessingView.tsx` 渲染次级取消按钮；`src/components/AppUtilityMenu.tsx` 支持禁用态；`src/styles/product.css`、`src/locales/en.json` 和 `src/locales/zh.json` 补齐样式与中英文文案；`src/lib/picsew-result.test.ts`、`src/components/ProcessingView.test.tsx`、`src/components/AppUtilityMenu.test.tsx` 和 `e2e/web-ui.spec.ts` 增加取消、资源释放、过时回调抑制与锁定导航测试。原生 iOS 端在 `apps/ios-native/Packages/PicsewMedia/Sources/PicsewMedia/PicsewMedia.swift` 与 `apps/ios-native/Packages/PicsewAppCore/Sources/PicsewAppCore/PicsewAppCore.swift` 各阶段及帧提取循环加入 `Task.checkCancellation()`；`apps/ios-native/PicsewApp/Core/PicsewAppShellModel.swift` 持有可取消 `Task` 并提供 `cancelProcessing()`、过时回调过滤及中性状态提示；`apps/ios-native/PicsewApp/Core/PicsewAppShell.swift` 和 `apps/ios-native/PicsewApp/App/PicsewRootView.swift` 在 `.processing` 隐藏反馈按钮；`apps/ios-native/PicsewApp/Features/Processing/ProcessingFeature.swift` 与 `apps/ios-native/PicsewApp/Features/Upload/UploadFeature.swift` 呈现取消按钮与中性状态提示；`apps/ios-native/PicsewApp/Tests/PicsewAppTests/PicsewAppTests.swift` 和 `apps/ios-native/Packages/PicsewAppCore/Tests/PicsewAppCoreTests/PicsewAppCoreTests.swift` 增加单元测试。
+- 结果与证据 — `npm run test:unit` 90/90 通过（含新增单帧中止与 `Mat` 释放单测）；`npm run check` 零错误（7 条既有警告）；`npm run build` 成功；`PICSEW_VIDEO_E2E=1 npx playwright test e2e/web-ui.spec.ts e2e/analytics.spec.ts e2e/picsew.spec.ts --grep-invert "\[video\]" --project=chrome-video` 32/32 通过（含新增取消与锁定导航端到端用例，并微调桌面处理卡片间距以维持 <=360px 高度约束）；真实视频 `test-video.mp4` 端到端拼接通过；`node --test scripts/agent/check-improvement-log.test.mjs`、`npm run ios:harness:check` 和 `npm run ios:harness:test` 均通过。剩余风险：Linux 沙盒未安装 Xcode/Swift 工具链且缺少私有录屏样本，原生 Swift 编译/测试与完整双浏览器视频回归门禁需在 macOS CI 与完整本地环境中复验。
+
+## 2026-12-30 · processing-cancellation-02 · 改动前
+
+- 问题与原因 — `processing-cancellation`。合并 `main` 最新提交（`FrameSource` 抽象、`onFailureReason` 与无浏览器 FFmpeg 视频门禁）时，与本分支的协作取消改动在 `PICSEW-IMPROVEMENT-LOG.md`、`src/App.tsx` 与 `src/lib/picsew.ts` 产生冲突，同时 `processVideo` 第 6 参改为 `onFailureReason`，需将 `signal` 顺延至第 7 参并同步适配 `createBrowserVideoFrameSource`、`processFrameSource` 与取消测试。
+- 预期 — 完整保留 `main` 的 `FrameSource` 与失败原因透传能力，以及本分支的 `AbortSignal` 协作取消与导航锁定行为；合并后 `npm run check`、`npm run test:unit`、`npm run build`、取消端到端用例与 `npm run log:check` 全部通过。
+- 环境 — 分支 `stitch/cancel-stitching-and-lock-navigation-jm0-af5b4fae-9848-4f99-959f-4384ec268286` 合并 `origin/main`（`cbf8df1`），Linux 沙盒 Node 22 + Vitest + Playwright Chrome。
+
+## 2026-12-30 · processing-cancellation-02 · 评估后
+
+- 实际改动 — 合并 `origin/main` 并解决冲突：在 `src/lib/picsew.ts` 将 `AbortSignal` 接入 `createBrowserVideoFrameSource`、`stitchFrameSourceToMat`、`processFrameSource` 及 `processVideo`（置于 `onFailureReason` 之后）并在各解码与补帧循环检查取消；在 `src/App.tsx` 同时传入 `onFailureReason` 与 `controller.signal`，取消时一并清理 `processingFailureReason` 并在 `exportCanvasToImageUrl` 后拦截过期运行；更新 `src/lib/picsew-result.test.ts` 与 `e2e/web-ui.spec.ts` 的 `processVideo` 签名调用。
+- 结果与证据 — `npm run check` 0 错误（7 条既有警告）；`npm run test:unit` 18/18 文件、106/106 项通过；`npm run build` 成功；Playwright Chrome 取消与锁定导航端到端用例通过（1/1）；`node --test scripts/agent/check-improvement-log.test.mjs` 3/3 通过，`npm run log:check` 通过。

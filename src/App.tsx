@@ -105,6 +105,7 @@ export default function App() {
     useState<ProcessingFailureReason | null>(null);
   const [isPickingNativeVideo, setIsPickingNativeVideo] = useState(false);
   const [isUtilityMenuOpen, setIsUtilityMenuOpen] = useState(false);
+  const [isCancelling, setIsCancelling] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [theme, setTheme] = useState<ThemeMode>(() => getResolvedTheme());
 
@@ -113,6 +114,9 @@ export default function App() {
   const taskRef = useRef<AnalyticsTask | null>(null);
   const videoPickerRef = useRef<HTMLButtonElement>(null);
   const processingRef = useRef(false);
+  const processingAbortRef = useRef<AbortController | null>(null);
+  const processingRunIdRef = useRef(0);
+  const shouldRestartTaskRef = useRef(false);
   const exportingRef = useRef(false);
   const generatedObjectUrlRef = useRef<string | null>(null);
   const isMountedRef = useRef(true);
@@ -135,6 +139,12 @@ export default function App() {
         URL.revokeObjectURL(generatedObjectUrlRef.current);
         generatedObjectUrlRef.current = null;
       }
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      processingAbortRef.current?.abort();
     };
   }, []);
 
@@ -310,9 +320,20 @@ export default function App() {
     )
       return;
     processingRef.current = true;
+    const controller = new AbortController();
+    processingAbortRef.current = controller;
+    const runId = ++processingRunIdRef.current;
+    const isStaleRun = () =>
+      controller.signal.aborted || processingRunIdRef.current !== runId;
+
     const video = videoRef.current;
     const canvas = canvasRef.current;
-    if (lastProcessingError !== null && video && !isNativeIos) {
+    if (
+      (lastProcessingError !== null || shouldRestartTaskRef.current) &&
+      video &&
+      !isNativeIos
+    ) {
+      shouldRestartTaskRef.current = false;
       taskRef.current = new AnalyticsTask(
         getVideoFileAnalytics(selection.file, selection.source),
       );
@@ -327,6 +348,8 @@ export default function App() {
     const task = taskRef.current;
     task?.startGeneration();
     setIsUtilityMenuOpen(false);
+    setShowOnboarding(false);
+    setIsCancelling(false);
     setCurrentView("main");
     setCurrentStep("processing");
     setProcessProgress(0);
@@ -345,17 +368,24 @@ export default function App() {
         throw new Error("Video or canvas ref not available");
       }
       const addProcessingLog = (message: string) => {
+        if (isStaleRun()) return;
         console.log(message);
         setProcessingLogs((previous) => [...previous.slice(-199), message]);
       };
       canvas.width = 0;
       canvas.height = 0;
       const { processVideo } = await import("./lib/picsew");
+      if (isStaleRun()) {
+        throw new DOMException("Processing cancelled", "AbortError");
+      }
       const result = await processVideo(
         video,
         addProcessingLog,
         canvas,
-        (progress) => setProcessProgress(Math.round(progress)),
+        (progress) => {
+          if (isStaleRun()) return;
+          setProcessProgress(Math.round(progress));
+        },
         !isNativeIos &&
           new URLSearchParams(window.location.search).get("algorithm") === "v2"
           ? "v2"
@@ -363,7 +393,11 @@ export default function App() {
         (reason) => {
           reportedReason = reason;
         },
+        controller.signal,
       );
+      if (isStaleRun()) {
+        throw new DOMException("Processing cancelled", "AbortError");
+      }
       if (result !== "success") {
         failureCode = result;
         resolvedFailureCode = normalizeStitchingFailureCode(result);
@@ -372,6 +406,12 @@ export default function App() {
       const exported = await exportCanvasToImageUrl(canvas);
       canvas.width = 0;
       canvas.height = 0;
+      if (isStaleRun()) {
+        if (exported?.objectUrl) {
+          URL.revokeObjectURL(exported.objectUrl);
+        }
+        throw new DOMException("Processing cancelled", "AbortError");
+      }
       if (!exported) {
         failureCode = "empty_output";
         resolvedFailureCode = "unexpected_stitching_failure";
@@ -381,6 +421,28 @@ export default function App() {
       replaceGeneratedImage(exported.url, exported.objectUrl);
       setCurrentStep("preview");
     } catch (error) {
+      const isCancelled =
+        controller.signal.aborted ||
+        (error instanceof Error && error.name === "AbortError");
+      if (isCancelled) {
+        if (canvas) {
+          canvas.width = 0;
+          canvas.height = 0;
+        }
+        if (processingRunIdRef.current === runId) {
+          shouldRestartTaskRef.current = true;
+          setProcessProgress(0);
+          setLastProcessingError(null);
+          setLastFailureCode(null);
+          setProcessingFailureReason(null);
+          setCurrentStep("upload");
+          toast(t("processing.cancelled"));
+        }
+        return;
+      }
+      if (processingRunIdRef.current !== runId) {
+        return;
+      }
       setLastFailureCode(
         resolvedFailureCode ?? normalizeStitchingFailureCode(failureCode),
       );
@@ -392,11 +454,29 @@ export default function App() {
       console.error("Processing failed:", error);
       setCurrentStep("upload");
     } finally {
-      processingRef.current = false;
+      if (processingRunIdRef.current === runId) {
+        processingRef.current = false;
+        processingAbortRef.current = null;
+        setIsCancelling(false);
+      }
     }
   };
 
+  const handleCancelProcessing = () => {
+    if (!processingRef.current || !processingAbortRef.current) {
+      return;
+    }
+    setIsCancelling(true);
+    processingAbortRef.current.abort();
+  };
+
   const handleReset = () => {
+    processingAbortRef.current?.abort();
+    processingAbortRef.current = null;
+    processingRef.current = false;
+    processingRunIdRef.current += 1;
+    shouldRestartTaskRef.current = false;
+    setIsCancelling(false);
     taskRef.current?.cancel("reset");
     taskRef.current = null;
     setIsUtilityMenuOpen(false);
@@ -493,6 +573,9 @@ export default function App() {
   };
 
   const handleOpenFeedbackPage = () => {
+    if (currentStep === "processing" || processingRef.current) {
+      return;
+    }
     setIsUtilityMenuOpen(false);
     setCurrentView("feedback");
     trackEvent(ANALYTICS_EVENTS.feedbackOpened, {
@@ -500,8 +583,17 @@ export default function App() {
     });
   };
 
+  const handleOpenGuide = () => {
+    if (currentStep === "processing" || processingRef.current) {
+      return;
+    }
+    setShowOnboarding(true);
+  };
+
   const isPreview = currentView === "main" && currentStep === "preview";
   const isUploadRoute = currentView === "main" && currentStep === "upload";
+  const isProcessingRoute =
+    currentView === "main" && currentStep === "processing";
 
   const overviewSteps = [
     {
@@ -579,12 +671,13 @@ export default function App() {
                   )}
                 </Button>
                 <AppUtilityMenu
-                  open={isUtilityMenuOpen}
+                  open={isProcessingRoute ? false : isUtilityMenuOpen}
                   onOpenChange={setIsUtilityMenuOpen}
                   onOpenFeedbackPage={handleOpenFeedbackPage}
-                  onOpenGuide={() => setShowOnboarding(true)}
+                  onOpenGuide={handleOpenGuide}
                   theme={theme}
                   onToggleTheme={handleToggleTheme}
+                  disabled={isProcessingRoute}
                 />
               </div>
             </>
@@ -660,7 +753,11 @@ export default function App() {
               <h1>{t("app.routes.processing.title")}</h1>
               <p>{t("app.routes.processing.subtitle")}</p>
             </div>
-            <ProcessingView progress={processProgress} />
+            <ProcessingView
+              progress={processProgress}
+              onCancel={handleCancelProcessing}
+              isCancelling={isCancelling}
+            />
           </>
         ) : (
           <PreviewView

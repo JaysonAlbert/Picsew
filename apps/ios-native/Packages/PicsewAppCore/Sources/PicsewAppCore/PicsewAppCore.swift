@@ -92,7 +92,7 @@ public struct PicsewNativeAppPipeline: PicsewAppPipelineRunning, Sendable {
         let totalStages = PicsewAppPipelineStage.allCases.count
 
         func emit(_ stage: PicsewAppPipelineStage) {
-            guard let onProgress else { return }
+            guard !Task.isCancelled, let onProgress else { return }
             let completed = PicsewAppPipelineStage.allCases.firstIndex(of: stage).map { $0 + 1 } ?? 0
             onProgress(
                 PicsewAppPipelineProgress(
@@ -103,9 +103,11 @@ public struct PicsewNativeAppPipeline: PicsewAppPipelineRunning, Sendable {
             )
         }
 
+        try Task.checkCancellation()
         let metadata = try await analyzer.loadMetadata(from: videoURL, request: extractionRequest)
         emit(.metadataLoaded)
 
+        try Task.checkCancellation()
         let lowResBatch = try await analyzer.extractLowResolutionGrayFrames(
             from: videoURL,
             metadata: metadata,
@@ -113,15 +115,18 @@ public struct PicsewNativeAppPipeline: PicsewAppPipelineRunning, Sendable {
         )
         emit(.lowResolutionFramesExtracted)
 
+        try Task.checkCancellation()
         let detection = try scrollingWindowDetector.detect(in: lowResBatch)
         emit(.scrollingWindowDetected)
 
+        try Task.checkCancellation()
         let selection = try keyframeSelector.selectCandidates(
             in: lowResBatch,
             refinedWindow: detection.refinedWindow
         )
         emit(.candidateKeyframesSelected)
 
+        try Task.checkCancellation()
         let retained = try keyframeFilter.filter(
             candidateIndices: selection.candidateIndices,
             in: lowResBatch,
@@ -141,6 +146,7 @@ public struct PicsewNativeAppPipeline: PicsewAppPipelineRunning, Sendable {
         let filtered = PicsewFilteredKeyframes(cleanIndices: restored)
         emit(.cleanKeyframesFiltered)
 
+        try Task.checkCancellation()
         let fullResolutionKeyframes = try await analyzer.extractFullResolutionKeyframes(
             from: videoURL,
             keyframeIndices: filtered.cleanIndices,
@@ -149,6 +155,7 @@ public struct PicsewNativeAppPipeline: PicsewAppPipelineRunning, Sendable {
         )
         emit(.fullResolutionGrayKeyframesExtracted)
 
+        try Task.checkCancellation()
         let offsetCalculation = try offsetCalculator.calculate(
             in: fullResolutionKeyframes.grayBatch,
             refinedWindow: detection.refinedWindow,
@@ -157,15 +164,18 @@ public struct PicsewNativeAppPipeline: PicsewAppPipelineRunning, Sendable {
         )
         emit(.offsetsCalculated)
 
+        try Task.checkCancellation()
         let colorBatch = fullResolutionKeyframes.colorBatch
         emit(.fullResolutionColorKeyframesExtracted)
 
+        try Task.checkCancellation()
         let stitchedImage = try stitcher.stitch(
             in: colorBatch,
             refinedWindow: detection.refinedWindow,
             offsets: offsetCalculation,
             floatingControls: controls.map { scaled($0, by: 1 / scale) }
         )
+        try Task.checkCancellation()
         emit(.stitchedImageReady)
 
         return PicsewAppPipelineResult(

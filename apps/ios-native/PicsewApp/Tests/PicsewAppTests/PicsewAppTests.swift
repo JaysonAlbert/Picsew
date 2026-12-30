@@ -415,3 +415,99 @@ func emptyUploadAutomationCompatibility() throws {
         #expect(model.canStartProcessing == false)
     }
 }
+
+@Test("cancelling processing stops the active task, suppresses stale callbacks, and returns to upload without errors")
+@MainActor
+func cancelProcessingReturnsToUploadAndSuppressesStaleCallbacks() async throws {
+    let pipeline = CancellableMockPipeline()
+    let model = PicsewAppShellModel(pipeline: pipeline)
+    let videoURL = URL(fileURLWithPath: "/tmp/demo.mp4")
+
+    model.selectVideo(url: videoURL)
+    let runTask = Task {
+        await model.startProcessing()
+    }
+
+    await pipeline.waitUntilStarted()
+    #expect(model.route == .processing)
+    #expect(model.isRunning == true)
+
+    // Feedback navigation must stay locked while processing runs
+    model.showFeedback()
+    #expect(model.route == .processing)
+
+    model.cancelProcessing()
+    await runTask.value
+
+    // Allow any stale callback dispatched right after cancellation to settle on MainActor
+    await Task.yield()
+
+    #expect(await pipeline.didObserveCancellation() == true)
+    #expect(model.route == .upload)
+    #expect(model.isRunning == false)
+    #expect(model.isCancelling == false)
+    #expect(model.selectedVideoURL == videoURL)
+    #expect(model.canStartProcessing == true)
+    #expect(model.result == nil)
+    #expect(model.errorMessage == nil)
+    #expect(model.statusMessage == "Stitching cancelled. Your recording is still selected.")
+    #expect(model.progress == nil)
+    #expect(model.progressHistory.isEmpty)
+}
+
+private actor CancellableMockPipeline: PicsewAppPipelineRunning {
+    private var started = false
+    private var cancelled = false
+    private var startWaiters: [CheckedContinuation<Void, Never>] = []
+
+    func waitUntilStarted() async {
+        if started { return }
+        await withCheckedContinuation { continuation in
+            startWaiters.append(continuation)
+        }
+    }
+
+    func didObserveCancellation() -> Bool {
+        cancelled
+    }
+
+    private func markStarted() {
+        started = true
+        let waiters = startWaiters
+        startWaiters = []
+        waiters.forEach { $0.resume() }
+    }
+
+    private func markCancelled() {
+        cancelled = true
+    }
+
+    nonisolated func run(
+        videoURL: URL,
+        onProgress: (@Sendable (PicsewAppPipelineProgress) -> Void)?
+    ) async throws -> PicsewAppPipelineResult {
+        onProgress?(
+            PicsewAppPipelineProgress(
+                stage: .metadataLoaded,
+                completedStages: 1,
+                totalStages: PicsewAppPipelineStage.allCases.count
+            )
+        )
+        await markStarted()
+
+        while !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+
+        await markCancelled()
+        // Emit a stale progress callback after cancellation to verify suppression
+        onProgress?(
+            PicsewAppPipelineProgress(
+                stage: .stitchedImageReady,
+                completedStages: PicsewAppPipelineStage.allCases.count,
+                totalStages: PicsewAppPipelineStage.allCases.count
+            )
+        )
+        throw CancellationError()
+    }
+}

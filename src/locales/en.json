@@ -17,6 +17,8 @@
     },
     "menu": {
       "open": "Open menu",
+      "locked": "Menu locked while stitching",
+      "lockedTitle": "Navigation is locked while stitching runs",
       "title": "Tools",
       "description": "Feedback, appearance, language, and quick guide.",
       "guide": "How it works"
@@ -244,7 +246,10 @@
       "stitch": "Stitch image"
     },
     "waitMessage": "This usually takes a moment, depending on video length and complexity.",
-    "keepOpen": "Keep this page open."
+    "keepOpen": "Keep this page open.",
+    "cancel": "Cancel",
+    "cancelling": "Cancelling…",
+    "cancelled": "Stitching cancelled. Your recording is still selected."
   },
   "preview": {
     "complete": {

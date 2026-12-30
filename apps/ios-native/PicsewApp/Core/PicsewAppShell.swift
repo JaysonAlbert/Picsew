@@ -16,13 +16,13 @@ public struct PicsewShellAction {
 public struct PicsewAppShell<Content: View>: View {
     private let appName: String
     private let route: AppRoute
-    private let action: PicsewShellAction
+    private let action: PicsewShellAction?
     private let content: Content
 
     public init(
         appName: String,
         route: AppRoute,
-        action: PicsewShellAction,
+        action: PicsewShellAction?,
         @ViewBuilder content: () -> Content
     ) {
         self.appName = appName
@@ -51,9 +51,9 @@ public struct PicsewAppShell<Content: View>: View {
 
     private var navigationBar: some View {
         HStack(spacing: 0) {
-            if route == .preview || route == .feedback { navigationAction }
+            if let action, route == .preview || route == .feedback { navigationAction(action) }
             Spacer(minLength: 0)
-            if route != .preview && route != .feedback { navigationAction }
+            if let action, route != .preview && route != .feedback { navigationAction(action) }
         }
         .overlay {
             Text(navigationTitle)
@@ -68,7 +68,7 @@ public struct PicsewAppShell<Content: View>: View {
         .background(PicsewPalette.background)
     }
 
-    private var navigationAction: some View {
+    private func navigationAction(_ action: PicsewShellAction) -> some View {
         Button(action: action.action) {
             if route == .preview {
                 Text("New")

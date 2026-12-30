@@ -98,6 +98,11 @@ public struct UploadFeatureView: View {
                     )
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("upload.errorMessage")
+                } else if let statusMessage = model.statusMessage {
+                    Label(statusMessage, systemImage: "info.circle")
+                        .font(PicsewTypography.supporting)
+                        .foregroundStyle(PicsewPalette.mutedInk)
+                        .accessibilityIdentifier("upload.statusMessage")
                 }
             }
             .padding(.bottom, PicsewSpacing.medium.value)
