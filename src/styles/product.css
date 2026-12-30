@@ -1122,17 +1122,9 @@ body {
   background: var(--m3-surface-high);
 }
 
-.app-utility-sheet-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 40;
-  background: rgba(14, 18, 27, 0.16);
-}
-
 .app-utility-sheet {
-  position: absolute;
-  right: 0;
-  top: calc(100% + 10px);
+  position: static;
+  inset: auto;
   z-index: 50;
   width: min(calc(100vw - 32px), 18.5rem);
   max-height: calc(100dvh - 6rem - env(safe-area-inset-top));
@@ -1168,7 +1160,8 @@ body {
 
 .product-shell button:focus-visible,
 .product-shell summary:focus-visible,
-.product-image-scroll:focus-visible {
+.product-image-scroll:focus-visible,
+.app-utility-sheet button:focus-visible {
   outline: 2px solid var(--product-accent);
   outline-offset: 3px;
 }
@@ -1457,10 +1450,6 @@ body {
 
   .product-chip-mobile-only {
     display: none;
-  }
-
-  .app-utility-sheet-overlay {
-    background: transparent;
   }
 
   /* Desktop Upload keeps one unified 28px M3 card wrapping stage, privacy,

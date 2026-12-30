@@ -581,12 +581,54 @@ test("precision studio fixes feedback buttons, anchored menu, theme toggle, and 
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await page.mouse.move(0, 0);
 
-  // Verify utility menu anchors close to the menu button and auto-closes on language switch
-  const menuButton = page.getByRole("button", { name: /open menu/i });
-  await menuButton.click();
+  // Verify utility menu keyboard accessibility, ARIA dialog semantics, alignment, and focus restoration
+  const openMenuButton = page.getByRole("button", {
+    name: "Open menu",
+    exact: true,
+  });
+  const closeMenuButton = page.getByRole("button", {
+    name: "Close menu",
+    exact: true,
+  });
   const menuSheet = page.locator("#app-utility-sheet");
+
+  await expect(openMenuButton).toHaveAttribute("aria-expanded", "false");
+  await expect(openMenuButton).toHaveAttribute(
+    "aria-controls",
+    "app-utility-sheet",
+  );
+  await openMenuButton.focus();
+  await page.keyboard.press("Enter");
   await expect(menuSheet).toBeVisible();
-  const triggerBox = await menuButton.boundingBox();
+  await expect(menuSheet).toHaveAttribute("role", "dialog");
+  await expect(closeMenuButton).toHaveAttribute("aria-expanded", "true");
+  await expect(closeMenuButton).toHaveAttribute(
+    "aria-controls",
+    "app-utility-sheet",
+  );
+
+  // Verify aria-labelledby and aria-describedby resolve to visible title and description
+  const a11yLinks = await menuSheet.evaluate((sheet) => {
+    const labelledBy = sheet.getAttribute("aria-labelledby");
+    const describedBy = sheet.getAttribute("aria-describedby");
+    const activeInSheet = sheet.contains(document.activeElement);
+    return {
+      role: sheet.getAttribute("role"),
+      titleText: labelledBy
+        ? document.getElementById(labelledBy)?.textContent?.trim()
+        : null,
+      descriptionText: describedBy
+        ? document.getElementById(describedBy)?.textContent?.trim()
+        : null,
+      activeInSheet,
+    };
+  });
+  expect(a11yLinks.role).toBe("dialog");
+  expect(a11yLinks.titleText).toBe("Tools");
+  expect(a11yLinks.descriptionText).toContain("Feedback");
+  expect(a11yLinks.activeInSheet).toBe(true);
+
+  const triggerBox = await closeMenuButton.boundingBox();
   const sheetBox = await menuSheet.boundingBox();
   expect(triggerBox).not.toBeNull();
   expect(sheetBox).not.toBeNull();
@@ -599,19 +641,59 @@ test("precision studio fixes feedback buttons, anchored menu, theme toggle, and 
     path: testInfo.outputPath("precision-desktop-menu.png"),
   });
 
-  // Switch language inside menu -> menu closes automatically
+  // Tab through action buttons and press Escape -> focus returns to trigger button (not document.body)
+  await page.keyboard.press("Tab");
+  await expect
+    .poll(() =>
+      menuSheet.evaluate((sheet) => sheet.contains(document.activeElement)),
+    )
+    .toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(menuSheet).toHaveCount(0);
+  await expect(openMenuButton).toHaveAttribute("aria-expanded", "false");
+  await expect(openMenuButton).toBeFocused();
+
+  // Opening "How it works" hands focus to the onboarding dialog instead of returning to trigger
+  await page.keyboard.press("Space");
+  await expect(menuSheet).toBeVisible();
+  await menuSheet
+    .getByRole("button", { name: "How it works", exact: true })
+    .click();
+  await expect(menuSheet).toHaveCount(0);
+  const onboardingDialog = page.getByTestId("app-onboarding");
+  await expect(onboardingDialog).toBeVisible();
+  await expect
+    .poll(() =>
+      onboardingDialog.evaluate((dialog) =>
+        dialog.contains(document.activeElement),
+      ),
+    )
+    .toBe(true);
+  await onboardingDialog
+    .getByRole("button", { name: "Skip", exact: true })
+    .click();
+  await expect(onboardingDialog).toHaveCount(0);
+
+  // Switch language inside menu -> menu closes automatically and updates localized open/close labels
+  await openMenuButton.click();
+  await expect(menuSheet).toBeVisible();
   await menuSheet.getByRole("button", { name: "中文", exact: true }).click();
   await expect(menuSheet).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "创建长截图" })).toBeVisible();
 
   // Switch back to English and open Feedback page
-  await page.getByRole("button", { name: "打开菜单" }).click();
-  await page
-    .locator("#app-utility-sheet")
-    .getByRole("button", { name: "English", exact: true })
-    .click();
-  await expect(page.locator("#app-utility-sheet")).toHaveCount(0);
-  await page.getByRole("button", { name: /open menu/i }).click();
+  const zhOpenMenuButton = page.getByRole("button", {
+    name: "打开菜单",
+    exact: true,
+  });
+  await expect(zhOpenMenuButton).toHaveAttribute("aria-expanded", "false");
+  await zhOpenMenuButton.click();
+  await expect(
+    page.getByRole("button", { name: "关闭菜单", exact: true }),
+  ).toHaveAttribute("aria-expanded", "true");
+  await menuSheet.getByRole("button", { name: "English", exact: true }).click();
+  await expect(menuSheet).toHaveCount(0);
+  await openMenuButton.click();
   await page.getByRole("button", { name: /feedback/i }).click();
 
   // Verify Submit and Cancel stay cleanly inside feedback card without overflow or wrapping

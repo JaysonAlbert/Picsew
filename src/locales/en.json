@@ -17,6 +17,7 @@
     },
     "menu": {
       "open": "Open menu",
+      "close": "Close menu",
       "title": "Tools",
       "description": "Feedback, appearance, language, and quick guide.",
       "guide": "How it works"

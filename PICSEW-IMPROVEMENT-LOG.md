@@ -69,3 +69,14 @@
 
 - 实际改动 — 基于 `9bfa091`，在 `docs/features/web-algorithm-v2.md` 记录同步访问约束。`src/lib/floating-overlays.ts` 只在同步检测期间持有选中帧的视图，不复制像素，不跨调用保存。`src/lib/floating-overlays.test.ts` 同时验证读取次数和区域结果。
 - 结果与证据 — 首次单测每个样本读取 23855 次，优化后 1 次且识别区域相同。`npm run test:unit` 86/86 通过，`npm run check` 零错误、7 条原有警告，`npm run build` 成功并提示包体积。若将来引入异步或 WebAssembly 内存扩容需重新评估视图有效性。新候选的两轮视频及资源数据附在 #63。
+
+## 2026-12-29 · web-utility-popover-01 · 改动前
+
+- 问题与原因 — `web-utility-popover`。`src/components/AppUtilityMenu.tsx` 在 `#app-utility-sheet` 上使用 `role="menu"` 包裹标题、说明段落与普通按钮，导致 axe-core 在亮色与暗色桌面模式下报告严重 `aria-required-children` 违规；同时打开菜单不会将焦点移入弹层、按 Escape 后焦点丢失到 `document.body`，触发按钮展开时 `aria-label` 仍静态显示「Open menu」。拟复用仓库已有的 Radix Popover 原语（`src/components/ui/popover.tsx`）实现非模态 dialog 披露弹层，替代自定义遮罩与手动键盘监听；不采用手写 ARIA `menu`/`menuitem` 漫游焦点以保留原生按钮与 `LanguageSwitcher` 语义。设计见 `docs/features/web-utility-popover-accessibility.md`。
+- 预期 — `#app-utility-sheet` 在亮色与暗色模式下消除 `aria-required-children` 等 WCAG 2.2 违规，暴露 `role="dialog"` 及 `aria-labelledby`/`aria-describedby`；键盘打开后焦点进入弹层，Tab 顺序浏览按钮，Escape 关闭后焦点回到触发按钮；进入引导弹窗或反馈页时不抢回焦点；触发按钮在折叠/展开时动态切换中英文「打开菜单/关闭菜单」并保持右边缘 4px 内对齐、44px 触控尺寸与现有卡片外观。
+- 环境 — 基线 `977a462`，本地 Node/Vitest 单元测试、ESLint/TypeScript/Vite 构建及 Chromium Playwright 端到端与无障碍检查，验证亮暗双主题与键盘焦点流转。
+
+## 2026-12-29 · web-utility-popover-01 · 评估后
+
+- 实际改动 — 基于 `977a462`，新增设计文档 `docs/features/web-utility-popover-accessibility.md`。`src/components/AppUtilityMenu.tsx` 改用 `Popover`、`PopoverTrigger` 与 `PopoverContent` 替代自定义遮罩与 `role="menu"`，保留 `id="app-utility-sheet"`、`align="end"`、`sideOffset={10}`，在触发按钮显式绑定 `aria-controls="app-utility-sheet"` 并按展开状态切换 `aria-label`，通过 `aria-labelledby`/`aria-describedby` 关联标题与说明，在打开引导弹窗或反馈页时通过 `onCloseAutoFocus` 阻止把焦点拉回顶栏按钮。`src/locales/en.json` 与 `src/locales/zh.json` 补充 `app.menu.close`。`src/styles/product.css` 将 `.app-utility-sheet` 定位改为 `position: static; inset: auto` 以交由 Radix Popper 定位，移除未使用的 `.app-utility-sheet-overlay`，并为传送门内按钮补充 `:focus-visible` 焦点环。`src/components/AppUtilityMenu.test.tsx` 在单元测试中直透 Radix `Portal` 验证折叠/展开状态与无障碍属性。`e2e/web-ui.spec.ts` 增加键盘打开、Tab 导航、Escape 焦点恢复、引导弹窗焦点交接与中英文展开/收起标签断言。
+- 结果与证据 — `npm run test:unit` 18/18 文件、87/87 项通过；`npm run check` 0 错误、7 条原有警告；`npm run build` 构建成功；`node --test scripts/agent/check-improvement-log.test.mjs` 3/3 通过；Chromium Playwright 端到端测试（`e2e/web-ui.spec.ts` 与 `e2e/picsew.spec.ts` 非视频用例）20/20 通过；本地 axe-core WCAG 2.2 审计在亮色与暗色桌面模式下均报告 0 违规、20 项通过，Escape 关闭后焦点恢复至「Open menu」按钮。剩余风险：非模态 Popover 采用 Tab/Shift+Tab 而非方向键漫游焦点；由于沙箱环境未包含私有视频样本且 Playwright 预装 Chromium 路径与默认配置不同，未在此环境执行 `npm run test:video:gate` 与 WebKit 套件，需在 CI / 完整本地视频门禁中复验。
