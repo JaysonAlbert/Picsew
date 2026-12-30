@@ -27,4 +27,22 @@ describe("AppUtilityMenu", () => {
     expect(markup).toContain("app.menu.title");
     expect(markup).toContain("feedback.trigger");
   });
+
+  it("locks the menu trigger and hides the sheet when disabled", () => {
+    const markup = renderToStaticMarkup(
+      <AppUtilityMenu
+        open
+        disabled
+        onOpenChange={() => undefined}
+        onOpenFeedbackPage={() => undefined}
+        onOpenGuide={() => undefined}
+      />,
+    );
+
+    expect(markup).toContain('disabled=""');
+    expect(markup).toContain("app.menu.locked");
+    expect(markup).not.toContain('id="app-utility-sheet"');
+    expect(markup).not.toContain('role="menu"');
+    expect(markup).not.toContain("feedback.trigger");
+  });
 });

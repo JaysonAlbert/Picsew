@@ -16,14 +16,18 @@ public final class PicsewAppShellModel {
     public var failureCode: PicsewStitchingFailureCode?
     public var errorMessage: String?
     public var failureGuidance: String?
+    public var statusMessage: String?
     public var exportMessage: String?
     public var shareURL: URL?
     public var isRunning: Bool
+    public var isCancelling: Bool
     public var isPreparingShare: Bool
     public var isSavingResult: Bool
 
     private let pipeline: any PicsewAppPipelineRunning
     private let systemClient: PicsewSystemClient
+    private var processingTask: Task<Void, Never>?
+    private var activeRunID: UUID?
 
     public init(
         composition: AppComposition = .bootstrap,
@@ -44,11 +48,15 @@ public final class PicsewAppShellModel {
         self.failureCode = nil
         self.errorMessage = nil
         self.failureGuidance = nil
+        self.statusMessage = nil
         self.exportMessage = nil
         self.shareURL = nil
         self.isRunning = false
+        self.isCancelling = false
         self.isPreparingShare = false
         self.isSavingResult = false
+        self.processingTask = nil
+        self.activeRunID = nil
     }
 
     public var canStartProcessing: Bool {
@@ -64,6 +72,7 @@ public final class PicsewAppShellModel {
         failureCode = nil
         errorMessage = nil
         failureGuidance = nil
+        statusMessage = nil
         exportMessage = nil
         shareURL = nil
         result = nil
@@ -71,6 +80,9 @@ public final class PicsewAppShellModel {
     }
 
     public func clearSelection() {
+        activeRunID = nil
+        processingTask?.cancel()
+        processingTask = nil
         selectedVideoURL = nil
         progress = nil
         progressHistory = []
@@ -78,9 +90,11 @@ public final class PicsewAppShellModel {
         failureCode = nil
         errorMessage = nil
         failureGuidance = nil
+        statusMessage = nil
         exportMessage = nil
         shareURL = nil
         isRunning = false
+        isCancelling = false
         isPreparingShare = false
         isSavingResult = false
         route = .upload
@@ -98,6 +112,7 @@ public final class PicsewAppShellModel {
     }
 
     public func showFeedback() {
+        guard route != .processing, !isRunning else { return }
         route = .feedback
     }
 
@@ -105,17 +120,42 @@ public final class PicsewAppShellModel {
         route = .upload
     }
 
+    public func cancelProcessing() {
+        guard isRunning else { return }
+        isCancelling = true
+        let taskToCancel = processingTask
+        activeRunID = nil
+        processingTask = nil
+        taskToCancel?.cancel()
+
+        result = nil
+        progress = nil
+        progressHistory = []
+        failureCode = nil
+        errorMessage = nil
+        failureGuidance = nil
+        statusMessage = "Stitching cancelled. Your recording is still selected."
+        isRunning = false
+        isCancelling = false
+        route = .upload
+    }
+
     public func startProcessing() async {
+        guard !isRunning else { return }
         guard let selectedVideoURL else {
             errorMessage = "Select a video before processing."
             return
         }
 
+        let runID = UUID()
+        activeRunID = runID
         route = .processing
         isRunning = true
+        isCancelling = false
         failureCode = nil
         errorMessage = nil
         failureGuidance = nil
+        statusMessage = nil
         exportMessage = nil
         shareURL = nil
         result = nil
@@ -123,27 +163,64 @@ public final class PicsewAppShellModel {
         progressHistory = []
 
         let progressBridge = ProgressBridge { [weak self] progress in
-            guard let self else { return }
+            guard let self, self.activeRunID == runID, !self.isCancelling else { return }
             self.progress = progress
             self.progressHistory.append(progress.stage)
         }
 
-        do {
-            let pipelineResult = try await pipeline.run(
-                videoURL: selectedVideoURL,
-                onProgress: progressBridge.callback
-            )
-            result = pipelineResult
-            route = .preview
-        } catch {
-            let presentation = PicsewStitchingFailureMapper.presentation(for: error)
-            failureCode = presentation.code
-            errorMessage = presentation.title
-            failureGuidance = presentation.guidance
-            route = .upload
+        let pipeline = self.pipeline
+        let task = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let pipelineResult = try await pipeline.run(
+                    videoURL: selectedVideoURL,
+                    onProgress: progressBridge.callback
+                )
+                try Task.checkCancellation()
+                guard self.activeRunID == runID else { return }
+                self.result = pipelineResult
+                self.route = .preview
+            } catch is CancellationError {
+                guard self.activeRunID == runID else { return }
+                self.result = nil
+                self.progress = nil
+                self.progressHistory = []
+                self.failureCode = nil
+                self.errorMessage = nil
+                self.failureGuidance = nil
+                self.statusMessage = "Stitching cancelled. Your recording is still selected."
+                self.route = .upload
+            } catch {
+                guard self.activeRunID == runID else { return }
+                if Task.isCancelled {
+                    self.result = nil
+                    self.progress = nil
+                    self.progressHistory = []
+                    self.failureCode = nil
+                    self.errorMessage = nil
+                    self.failureGuidance = nil
+                    self.statusMessage = "Stitching cancelled. Your recording is still selected."
+                    self.route = .upload
+                } else {
+                    let presentation = PicsewStitchingFailureMapper.presentation(for: error)
+                    self.failureCode = presentation.code
+                    self.errorMessage = presentation.title
+                    self.failureGuidance = presentation.guidance
+                    self.statusMessage = nil
+                    self.route = .upload
+                }
+            }
+
+            if self.activeRunID == runID {
+                self.isRunning = false
+                self.isCancelling = false
+                self.processingTask = nil
+                self.activeRunID = nil
+            }
         }
 
-        isRunning = false
+        processingTask = task
+        await task.value
     }
 
     public func prepareShareIfNeeded() async {

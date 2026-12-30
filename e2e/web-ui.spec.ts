@@ -771,3 +771,90 @@ test("typed stitching failure shows inline recovery banner, opens feedback with 
   await page.getByRole("button", { name: "Clear selection" }).click();
   await expect(page.getByTestId("upload-error-banner")).toHaveCount(0);
 });
+
+test("cancelling active processing locks menu, aborts cleanly, and allows retry", async ({
+  page,
+}, testInfo) => {
+  await prepareJourney(page);
+  await page.route("**/src/lib/picsew.ts*", (route) =>
+    route.fulfill({
+      contentType: "application/javascript",
+      body: `
+        let calls = 0;
+        export async function processVideo(video, log, canvas, progress, algorithm, onFailureReason, signal) {
+          calls += 1;
+          if (calls === 1) {
+            progress(42);
+            return await new Promise((resolve, reject) => {
+              const onAbort = () => {
+                // Emit a stale progress update right after abort to verify suppression
+                progress(96);
+                reject(new DOMException("Processing cancelled", "AbortError"));
+              };
+              if (signal?.aborted) {
+                onAbort();
+                return;
+              }
+              signal?.addEventListener("abort", onAbort, { once: true });
+            });
+          }
+          progress(64);
+          await new Promise((resolve) => setTimeout(resolve, 150));
+          canvas.width = 720;
+          canvas.height = 1800;
+          const ctx = canvas.getContext("2d");
+          ctx.fillStyle = "#fff";
+          ctx.fillRect(0, 0, 720, 1800);
+          progress(100);
+          return "success";
+        }
+      `,
+    }),
+  );
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/");
+  await selectRecording(page);
+
+  const create = page.getByRole("button", {
+    name: "Create screenshot",
+    exact: true,
+  });
+  await expect(create).toBeEnabled();
+  await create.click();
+
+  await expect(page.getByRole("progressbar")).toHaveAttribute(
+    "aria-valuenow",
+    "42",
+  );
+  // Secondary navigation menu is locked while stitching runs
+  const lockedMenu = page.getByRole("button", {
+    name: "Menu locked while stitching",
+  });
+  await expect(lockedMenu).toBeDisabled();
+  await expect(
+    page.getByRole("button", { name: /Switch to (dark|light) mode/ }),
+  ).toBeEnabled();
+
+  await page.screenshot({
+    path: testInfo.outputPath("processing-cancel-desktop.png"),
+  });
+
+  // One-click cancel returns to upload with video kept and no error banner
+  await page.getByTestId("processing-cancel-button").click();
+  await expect(create).toBeEnabled();
+  await expect(
+    page.getByText("weekend-recording.mov", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Stitching cancelled. Your recording is still selected."),
+  ).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Open menu" })).toBeEnabled();
+
+  // Retrying processing on the still-selected video succeeds
+  await create.click();
+  await expect(
+    page.getByRole("heading", { name: "Your screenshot" }),
+  ).toBeVisible();
+});
