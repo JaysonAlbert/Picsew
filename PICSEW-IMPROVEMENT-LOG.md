@@ -168,3 +168,14 @@
 
 - 实际改动 — 合并 `origin/main`（`cbf8df1`）并解决冲突：在 `.github/workflows/deploy.yml` 中移除 `verify-core` 的冲突 Playwright 缓存步骤，在 `verify-browsers` 的 `Install dependencies` 后新增 `Read Playwright version`、`Cache Playwright browser (${{ matrix.install }})`（`actions/cache@v4` 精确缓存 `~/.cache/ms-playwright`，键为 `playwright-${{ runner.os }}-${{ matrix.install }}-${{ steps.playwright-version.outputs.version }}`，无 `restore-keys`）以及按 `cache-hit` 分支的 `Install Playwright browser (${{ matrix.install }})` 与 `Install Playwright OS dependencies (${{ matrix.install }})`；在 `src/lib/deploy-workflow.test.ts` 中将 Playwright 缓存契约测试范围限定到 `verify-browsers` 作业并校验矩阵键与步骤顺序。
 - 结果与证据 — `js-yaml` 解析 `.github/workflows/deploy.yml` 通过（`verify-core`、`verify-browsers`、`deploy`）；`node --test scripts/agent/check-improvement-log.test.mjs` 3/3 通过；`npm run typecheck` 零错误；`npm run lint` 零错误（7 条既有警告）；`npm run test:unit` 18 文件 105/105 通过（含 `deploy-workflow.test.ts` 9/9）；`npm run build` 成功（`10.69s`）。沙箱环境未安装 `ffmpeg`/`ffprobe` 且无私有录屏，未在本地运行 `npm run test:video:gate`，将由 GitHub Actions `verify-core` 与 `verify-browsers` 矩阵验证。
+
+## 2026-12-30 · build-config-cleanup-01 · 改动前
+
+- 问题与原因 — `build-config-cleanup`。`vite.config.ts` 保留了 38 条固定版本的 Figma Make 别名以及在 ESM 包中使用 CommonJS `__dirname` 的未使用 `@` 别名；`tsconfig.json` 定义了与 Vite 冲突且未被 `src/` 或 `e2e/` 引用的 `baseUrl` 和 `~/*` 映射；`vite.config.ts` 还保留了自提交 `d3834eb` 引入但未验证必要性的 `define.global: 'globalThis'` 垫片。拟删除所有未使用的别名与路径映射，并在真实浏览器运行生产构建验证 `@techstark/opencv-js` 是否仍需 `define.global`。
+- 预期 — Vite、TypeScript 和 Vitest 直接解析标准相对路径与 `node_modules` 依赖，保留 `manualChunks` 与 `server` 配置不变；`npm run check`、`npm run test:unit`、`npm run build` 及浏览器加载 `@techstark/opencv-js` 均无报错且无 `global` 运行时异常。
+- 环境 — 基线 `977a462`，Linux 沙箱 Node 22、Playwright Chromium/WebKit 与本机 Chrome，分别验证静态检查、单元测试、生产构建及预览页真机浏览器 OpenCV 拼接。
+
+## 2026-12-30 · build-config-cleanup-01 · 评估后
+
+- 实际改动 — 基于 `977a462`。`vite.config.ts` 移除未使用的 `path` 导入、38 条固定版本别名、`@` 别名及空的 `alias` 块，并在真机浏览器验证无 `global` 报错后移除 `define.global: 'globalThis'`，完整保留 `resolve.extensions`、`build.rollupOptions.output.manualChunks` 与 `server` 配置。`tsconfig.json` 移除未使用的 `baseUrl` 与 `paths`（`~/*`）。
+- 结果与证据 — `npm run check` 零错误、7 条原有警告；`npm run test:unit` 18 文件 86/86 通过；`npm run build` 成功；`node --test scripts/agent/check-improvement-log.test.mjs` 3/3 通过；生产构建通过 `vite preview` 在无头 Chrome 中加载 `@techstark/opencv-js` 并完成 `test-video.mp4` 拼接，零 `console.error` 与 `pageerror`；`PICSEW_VIDEO_E2E=1 npx playwright test --grep-invert "\[video\]"` 41/41 通过（含 10 项 V1/V2 OpenCV 悬浮层拼接）。沙箱缺少本地私有样本 `demo5.mp4` 与 `fixtures/recordings/`，未执行完整本地视频门禁 `npm run test:video:gate`。
