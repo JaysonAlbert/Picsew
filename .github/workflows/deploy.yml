@@ -6,6 +6,13 @@ on:
   push:
     branches: [ main, master ]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   NODE_VERSION: '20'
   VITE_FEEDBACK_ENDPOINT: ${{ vars.VITE_FEEDBACK_ENDPOINT }}
@@ -169,8 +176,30 @@ jobs:
     - name: Install dependencies
       run: npm ci
 
+    - name: Read Playwright version
+      id: playwright-version
+      run: |
+        VERSION="$(node -p "JSON.parse(require('node:fs').readFileSync('package-lock.json', 'utf8')).packages['node_modules/@playwright/test'].version")"
+        if [ -z "$VERSION" ] || [ "$VERSION" = "undefined" ]; then
+          echo "Failed to resolve @playwright/test version from package-lock.json" >&2
+          exit 1
+        fi
+        echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+    - name: Cache Playwright browser (${{ matrix.install }})
+      id: playwright-cache
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/ms-playwright
+        key: playwright-${{ runner.os }}-${{ matrix.install }}-${{ steps.playwright-version.outputs.version }}
+
     - name: Install Playwright browser (${{ matrix.install }})
+      if: steps.playwright-cache.outputs.cache-hit != 'true'
       run: npx playwright install --with-deps ${{ matrix.install }}
+
+    - name: Install Playwright OS dependencies (${{ matrix.install }})
+      if: steps.playwright-cache.outputs.cache-hit == 'true'
+      run: npx playwright install-deps ${{ matrix.install }}
 
     - name: Run browser E2E tests (${{ matrix.project }})
       run: npx playwright test --project=${{ matrix.project }} --grep-invert "\[video\]"

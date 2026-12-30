@@ -11,3 +11,10 @@ func spacingAndSurfaceTokens() {
     #expect(PicsewSurfaceStyle.floatingTray.cornerRadius == PicsewCornerRadius.tray.rawValue)
     #expect(PicsewSurfaceStyle.floatingTray.borderOpacity > PicsewSurfaceStyle.primaryStage.borderOpacity)
 }
+
+@Test("design system exposes semantic error palette tokens")
+func semanticErrorTokensExist() {
+    let errorColor = PicsewPalette.error
+    let errorSubtleColor = PicsewPalette.errorSubtle
+    #expect(errorColor != errorSubtleColor)
+}

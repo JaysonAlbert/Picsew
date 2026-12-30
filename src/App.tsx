@@ -24,6 +24,10 @@ import {
   type VideoSelectionSource,
 } from "./lib/analytics-events";
 import { AnalyticsTask } from "./lib/analytics-task";
+import {
+  normalizeStitchingFailureCode,
+  type StitchingFailureCode,
+} from "./lib/stitching-errors";
 import SEO from "./components/SEO";
 import { Button } from "./components/ui/button";
 import {
@@ -95,9 +99,8 @@ export default function App() {
   const [lastProcessingError, setLastProcessingError] = useState<string | null>(
     null,
   );
-  const [lastFailureCode, setLastFailureCode] = useState<TaskErrorCode | null>(
-    null,
-  );
+  const [lastFailureCode, setLastFailureCode] =
+    useState<StitchingFailureCode | null>(null);
   const [processingFailureReason, setProcessingFailureReason] =
     useState<ProcessingFailureReason | null>(null);
   const [isPickingNativeVideo, setIsPickingNativeVideo] = useState(false);
@@ -360,10 +363,12 @@ export default function App() {
     setProcessingFailureReason(null);
 
     let failureCode: TaskErrorCode = "processing_failed";
+    let resolvedFailureCode: StitchingFailureCode | null = null;
     let reportedReason: ProcessingFailureReason | null = null;
     try {
       if (!video || !canvas) {
         failureCode = "resources_unavailable";
+        resolvedFailureCode = "unexpected_stitching_failure";
         throw new Error("Video or canvas ref not available");
       }
       const addProcessingLog = (message: string) => {
@@ -400,13 +405,15 @@ export default function App() {
       }
       if (result !== "success") {
         failureCode = result;
-        throw new Error("Screenshot generation did not complete.");
+        resolvedFailureCode = normalizeStitchingFailureCode(result);
+        throw new Error(`Screenshot generation failed (${result}).`);
       }
       const exported = await exportCanvasToImageUrl(canvas);
       canvas.width = 0;
       canvas.height = 0;
       if (!exported) {
         failureCode = "empty_output";
+        resolvedFailureCode = "unexpected_stitching_failure";
         throw new Error("No screenshot was generated.");
       }
       if (controller.signal.aborted) {
@@ -422,11 +429,13 @@ export default function App() {
       ) {
         return;
       }
+      setLastFailureCode(
+        resolvedFailureCode ?? normalizeStitchingFailureCode(failureCode),
+      );
       setProcessingFailureReason(reportedReason);
       setLastProcessingError(
         error instanceof Error ? error.message : String(error),
       );
-      setLastFailureCode(failureCode);
       task?.error("generate", failureCode);
       console.error("Processing failed:", error);
       setCurrentStep("upload");
@@ -682,10 +691,9 @@ export default function App() {
                 onStartProcessing={handleStartProcessing}
                 engineStatus={engineStatus}
                 recordingStatus={recordingStatus}
-                generationFailed={lastProcessingError !== null}
                 failureCode={lastFailureCode}
                 generationFailureReason={processingFailureReason}
-                onOpenFeedback={handleOpenFeedbackPage}
+                onReportIssue={handleOpenFeedbackPage}
                 videoPickerRef={videoPickerRef}
                 onReload={() => window.location.reload()}
                 supportsNativeImport={canUseNativeVideoImport()}

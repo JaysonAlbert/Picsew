@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
+import { STITCHING_FAILURE_CODES } from "../lib/stitching-errors";
 import { VideoUpload, isSupportedVideoFile } from "./VideoUpload";
 
 vi.mock("react-i18next", () => ({
@@ -82,36 +83,52 @@ describe("VideoUpload", () => {
     expect(markup).toContain("demo.mp4");
   });
 
-  it("renders cause-specific failure messages and an inline feedback button", () => {
+  it("renders a cause-specific error banner with Report issue action for every typed failure code", () => {
     const file = new File(["demo"], "demo.mp4", { type: "video/mp4" });
-    const cases = [
-      ["empty_output", "upload.errors.emptyOutput"],
-      ["resources_unavailable", "upload.errors.resourcesUnavailable"],
-      ["processing_failed", "upload.errors.processingFailed"],
-    ] as const;
-
-    for (const [failureCode, expectedKey] of cases) {
+    for (const code of STITCHING_FAILURE_CODES) {
       const markup = renderToStaticMarkup(
         <VideoUpload
           selectedVideo={file}
           videoPreviewUrl="blob:demo"
           onVideoSelect={() => undefined}
           onStartProcessing={() => undefined}
+          onReportIssue={() => undefined}
           engineStatus="ready"
           recordingStatus="ready"
-          generationFailed
-          failureCode={failureCode}
-          onOpenFeedback={() => undefined}
+          failureCode={code}
         />,
       );
 
       expect(markup).toContain('role="alert"');
-      expect(markup).toContain(expectedKey);
+      expect(markup).toContain('data-testid="upload-error-banner"');
+      expect(markup).toContain(`data-failure-code="${code}"`);
+      expect(markup).toContain(`upload.errors.causes.${code}.title`);
+      expect(markup).toContain(`upload.errors.causes.${code}.guidance`);
+      expect(markup).toContain('data-testid="upload-report-issue"');
       expect(markup).toContain("upload.errors.reportIssue");
       expect(markup).toContain("upload.retryProcessing");
     }
   });
 
+  it("renders static recording error without Report issue button when video is unreadable", () => {
+    const file = new File(["demo"], "bad.mp4", { type: "video/mp4" });
+    const markup = renderToStaticMarkup(
+      <VideoUpload
+        selectedVideo={file}
+        videoPreviewUrl="blob:bad"
+        onVideoSelect={() => undefined}
+        onStartProcessing={() => undefined}
+        onReportIssue={() => undefined}
+        engineStatus="ready"
+        recordingStatus="unreadable"
+        failureCode="no_scrolling_motion"
+      />,
+    );
+
+    expect(markup).toContain('role="alert"');
+    expect(markup).toContain("upload.errors.recording");
+    expect(markup).not.toContain('data-testid="upload-report-issue"');
+  });
   it("keeps the primary action disabled without error when engineStatus is idle and no video is selected", () => {
     const markup = renderToStaticMarkup(
       <VideoUpload

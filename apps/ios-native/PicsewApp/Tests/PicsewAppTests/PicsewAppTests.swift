@@ -87,7 +87,63 @@ func shellReturnsToUploadOnFailure() async throws {
 
     #expect(model.route == .upload)
     #expect(model.result == nil)
-    #expect(model.errorMessage == "Mock pipeline failure.")
+    #expect(model.failureCode == .unexpectedStitchingFailure)
+    #expect(model.errorMessage == "Couldn’t create a screenshot")
+    #expect(model.failureGuidance == "Try again or choose another recording.")
+}
+
+@Test("algorithm and media errors map to plain-language guidance without internal jargon")
+@MainActor
+func algorithmAndMediaErrorsMapToPlainLanguage() async {
+    let cases: [(any Error, PicsewStitchingFailureCode)] = [
+        (PicsewScrollingWindowError.noFrames, .insufficientFrames),
+        (PicsewScrollingWindowError.noConsistentMotion, .noScrollingMotion),
+        (PicsewScrollingWindowError.mismatchedFrameDimensions, .mediaDecodeFailed),
+        (PicsewKeyframeSelectionError.noFrames, .insufficientFrames),
+        (PicsewKeyframeSelectionError.invalidRefinedWindow, .noScrollingMotion),
+        (PicsewKeyframeSelectionError.mismatchedFrameDimensions, .mediaDecodeFailed),
+        (PicsewKeyframeFilteringError.invalidOutsideMask, .noUsableKeyframes),
+        (PicsewKeyframeFilteringError.mismatchedFrameDimensions, .mediaDecodeFailed),
+        (PicsewOffsetCalculationError.unreliableOverlap, .unreliableOverlap),
+        (PicsewOffsetCalculationError.noFrames, .noUsableKeyframes),
+        (PicsewStitchingError.noFrames, .noUsableKeyframes),
+        (PicsewStitchingError.invalidOffsetCount, .unexpectedStitchingFailure),
+        (PicsewMediaError.missingVideoTrack, .mediaDecodeFailed),
+        (PicsewMediaError.invalidImageContext, .mediaDecodeFailed),
+        (PicsewMediaError.failedToReadFrame(1.5), .mediaDecodeFailed),
+        (PicsewMediaError.invalidFrameIndex(4), .mediaDecodeFailed),
+    ]
+
+    let forbiddenTerms = [
+        "refined window",
+        "outside mask",
+        "low-resolution frames",
+        "grayscale rendering context",
+    ]
+
+    for (error, expectedCode) in cases {
+        let model = PicsewAppShellModel(
+            pipeline: MockErrorPipeline(error: error)
+        )
+        model.selectVideo(url: URL(fileURLWithPath: "/tmp/demo.mp4"))
+        await model.startProcessing()
+
+        #expect(model.route == .upload)
+        #expect(model.failureCode == expectedCode)
+        let title = model.errorMessage ?? ""
+        let guidance = model.failureGuidance ?? ""
+        #expect(!title.isEmpty)
+        #expect(!guidance.isEmpty)
+        let combined = "\(title) \(guidance)".lowercased()
+        for term in forbiddenTerms {
+            #expect(!combined.contains(term))
+        }
+
+        model.clearSelection()
+        #expect(model.failureCode == nil)
+        #expect(model.errorMessage == nil)
+        #expect(model.failureGuidance == nil)
+    }
 }
 
 @Test("stitched image preview adapter builds a cg image")
@@ -200,6 +256,17 @@ private struct MockFailurePipeline: PicsewAppPipelineRunning {
             code: 1,
             userInfo: [NSLocalizedDescriptionKey: "Mock pipeline failure."]
         )
+    }
+}
+
+private struct MockErrorPipeline: PicsewAppPipelineRunning {
+    let error: any Error
+
+    func run(
+        videoURL: URL,
+        onProgress: (@Sendable (PicsewAppPipelineProgress) -> Void)?
+    ) async throws -> PicsewAppPipelineResult {
+        throw error
     }
 }
 

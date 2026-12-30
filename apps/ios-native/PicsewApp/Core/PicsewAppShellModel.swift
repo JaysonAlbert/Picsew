@@ -13,7 +13,9 @@ public final class PicsewAppShellModel {
     public var progress: PicsewAppPipelineProgress?
     public var progressHistory: [PicsewAppPipelineStage]
     public var result: PicsewAppPipelineResult?
+    public var failureCode: PicsewStitchingFailureCode?
     public var errorMessage: String?
+    public var failureGuidance: String?
     public var exportMessage: String?
     public var shareURL: URL?
     public var isRunning: Bool
@@ -41,7 +43,9 @@ public final class PicsewAppShellModel {
         self.progress = nil
         self.progressHistory = []
         self.result = nil
+        self.failureCode = nil
         self.errorMessage = nil
+        self.failureGuidance = nil
         self.exportMessage = nil
         self.shareURL = nil
         self.isRunning = false
@@ -59,7 +63,9 @@ public final class PicsewAppShellModel {
 
     public func selectVideo(url: URL) {
         selectedVideoURL = url
+        failureCode = nil
         errorMessage = nil
+        failureGuidance = nil
         exportMessage = nil
         shareURL = nil
         result = nil
@@ -74,7 +80,9 @@ public final class PicsewAppShellModel {
         progress = nil
         progressHistory = []
         result = nil
+        failureCode = nil
         errorMessage = nil
+        failureGuidance = nil
         exportMessage = nil
         shareURL = nil
         isRunning = false
@@ -88,6 +96,8 @@ public final class PicsewAppShellModel {
             let importedURL = try await systemClient.importVideoFile(sourceURL)
             selectVideo(url: importedURL)
         } catch {
+            failureCode = nil
+            failureGuidance = nil
             errorMessage = error.localizedDescription
         }
     }
@@ -108,7 +118,9 @@ public final class PicsewAppShellModel {
         isRunning = false
         progress = nil
         progressHistory = []
+        failureCode = nil
         errorMessage = nil
+        failureGuidance = nil
         route = .upload
     }
 
@@ -123,7 +135,9 @@ public final class PicsewAppShellModel {
         processingToken = runToken
         route = .processing
         isRunning = true
+        failureCode = nil
         errorMessage = nil
+        failureGuidance = nil
         exportMessage = nil
         shareURL = nil
         result = nil
@@ -151,16 +165,23 @@ public final class PicsewAppShellModel {
                 guard self.processingToken == runToken else { return }
                 self.progress = nil
                 self.progressHistory = []
+                self.failureCode = nil
                 self.errorMessage = nil
+                self.failureGuidance = nil
                 self.route = .upload
             } catch {
                 guard self.processingToken == runToken else { return }
                 if Task.isCancelled {
                     self.progress = nil
                     self.progressHistory = []
+                    self.failureCode = nil
                     self.errorMessage = nil
+                    self.failureGuidance = nil
                 } else {
-                    self.errorMessage = error.localizedDescription
+                    let presentation = PicsewStitchingFailureMapper.presentation(for: error)
+                    self.failureCode = presentation.code
+                    self.errorMessage = presentation.title
+                    self.failureGuidance = presentation.guidance
                 }
                 self.route = .upload
             }

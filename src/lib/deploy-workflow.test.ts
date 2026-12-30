@@ -6,6 +6,36 @@ const deployWorkflowPath = resolve(
   process.cwd(),
   ".github/workflows/deploy.yml",
 );
+const iosHarnessWorkflowPath = resolve(
+  process.cwd(),
+  ".github/workflows/ios-native-harness.yml",
+);
+
+const expectedConcurrencyBlock = [
+  "concurrency:",
+  "  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}",
+  "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
+].join("\n");
+
+describe("GitHub Actions workflow concurrency contract", () => {
+  const workflowFiles = [
+    { name: "deploy.yml", path: deployWorkflowPath },
+    { name: "ios-native-harness.yml", path: iosHarnessWorkflowPath },
+  ];
+
+  for (const { name, path } of workflowFiles) {
+    it(`cancels superseded PR runs while queuing push runs in ${name}`, () => {
+      const workflow = readFileSync(path, "utf8");
+      const onIdx = workflow.indexOf("on:");
+      const concurrencyIdx = workflow.indexOf(expectedConcurrencyBlock);
+      const jobsIdx = workflow.indexOf("jobs:");
+
+      expect(onIdx).toBeGreaterThan(-1);
+      expect(concurrencyIdx).toBeGreaterThan(onIdx);
+      expect(jobsIdx).toBeGreaterThan(concurrencyIdx);
+    });
+  }
+});
 
 describe("Web deploy workflow atomic release contract", () => {
   const workflow = readFileSync(deployWorkflowPath, "utf8");
@@ -71,5 +101,80 @@ describe("Web deploy workflow atomic release contract", () => {
       "if: always() && steps.private-fixtures-config.outputs.auth_mode != 'none'",
     );
     expect(workflow).toContain("rm -rf .private-fixtures demo5.mp4");
+  });
+});
+
+describe("Web deploy workflow Playwright browser cache contract", () => {
+  const workflow = readFileSync(deployWorkflowPath, "utf8");
+  const verifyBrowsersStart = workflow.indexOf("  verify-browsers:");
+  const deployStart = workflow.indexOf("  deploy:");
+  const verifyBrowsersJob = workflow.slice(verifyBrowsersStart, deployStart);
+
+  it("reads the locked @playwright/test version from package-lock.json into GITHUB_OUTPUT", () => {
+    expect(verifyBrowsersStart).toBeGreaterThan(-1);
+    expect(deployStart).toBeGreaterThan(verifyBrowsersStart);
+
+    const installDepsIdx = verifyBrowsersJob.indexOf(
+      "name: Install dependencies",
+    );
+    const readVersionIdx = verifyBrowsersJob.indexOf(
+      "name: Read Playwright version",
+    );
+    const cacheIdx = verifyBrowsersJob.indexOf(
+      "name: Cache Playwright browser (${{ matrix.install }})",
+    );
+
+    expect(installDepsIdx).toBeGreaterThan(-1);
+    expect(readVersionIdx).toBeGreaterThan(installDepsIdx);
+    expect(cacheIdx).toBeGreaterThan(readVersionIdx);
+
+    expect(verifyBrowsersJob).toContain("id: playwright-version");
+    expect(verifyBrowsersJob).toContain("package-lock.json");
+    expect(verifyBrowsersJob).toContain("node_modules/@playwright/test");
+    expect(verifyBrowsersJob).toContain(
+      'echo "version=$VERSION" >> "$GITHUB_OUTPUT"',
+    );
+  });
+
+  it("caches ~/.cache/ms-playwright with actions/cache@v4 using an exact OS, browser, and Playwright version key", () => {
+    expect(verifyBrowsersJob).toContain("id: playwright-cache");
+    expect(verifyBrowsersJob).toContain("uses: actions/cache@v4");
+    expect(verifyBrowsersJob).toContain("path: ~/.cache/ms-playwright");
+    expect(verifyBrowsersJob).toContain(
+      "key: playwright-${{ runner.os }}-${{ matrix.install }}-${{ steps.playwright-version.outputs.version }}",
+    );
+    expect(verifyBrowsersJob).not.toContain("restore-keys:");
+  });
+
+  it("splits browser installation between cache miss (install --with-deps) and cache hit (install-deps)", () => {
+    const cacheIdx = verifyBrowsersJob.indexOf(
+      "name: Cache Playwright browser (${{ matrix.install }})",
+    );
+    const missIdx = verifyBrowsersJob.indexOf(
+      "name: Install Playwright browser (${{ matrix.install }})",
+    );
+    const hitIdx = verifyBrowsersJob.indexOf(
+      "name: Install Playwright OS dependencies (${{ matrix.install }})",
+    );
+    const e2eIdx = verifyBrowsersJob.indexOf(
+      "name: Run browser E2E tests (${{ matrix.project }})",
+    );
+
+    expect(missIdx).toBeGreaterThan(cacheIdx);
+    expect(hitIdx).toBeGreaterThan(missIdx);
+    expect(e2eIdx).toBeGreaterThan(hitIdx);
+
+    expect(verifyBrowsersJob).toContain(
+      "if: steps.playwright-cache.outputs.cache-hit != 'true'",
+    );
+    expect(verifyBrowsersJob).toContain(
+      "run: npx playwright install --with-deps ${{ matrix.install }}",
+    );
+    expect(verifyBrowsersJob).toContain(
+      "if: steps.playwright-cache.outputs.cache-hit == 'true'",
+    );
+    expect(verifyBrowsersJob).toContain(
+      "run: npx playwright install-deps ${{ matrix.install }}",
+    );
   });
 });

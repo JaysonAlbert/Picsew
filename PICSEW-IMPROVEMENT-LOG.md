@@ -135,3 +135,125 @@
 
 - 实际改动 — 基于 `977a462` 分支工作区。新增 `docs/features/web-defer-opencv-loading.md` 记录设计与验收标准。`src/App.tsx` 将 `engineStatus` 初始状态改为 `"idle"`，移除挂载期无条件导入 OpenCV 的 `useEffect`，新增去重加载函数 `ensureOpenCVLoaded` 并在 `handleVideoSelect` 选择非空文件时触发，失败时重置 Promise 引用以支持重试或刷新恢复。`src/components/VideoUpload.tsx` 扩展 `engineStatus` 类型支持 `"idle"`。`src/components/VideoUpload.test.tsx` 增加 `"idle"`、`"loading"` 与 `"failed"` 状态单测。`e2e/web-ui.spec.ts` 更新 OpenCV 加载失败恢复用例（先选择视频再断言刷新提示），并新增首屏零 OpenCV 请求及清除/替换不重复加载的回归用例。
 - 结果与证据 — `npm run check`（`eslint . && tsc --noEmit`）0 错误（7 条既有警告）；`npm run test:unit` 18 文件 89/89 通过；`npm run build` 成功，生产构建 `build/index.html` 仅引用核心资源（合计约 169.83 kB gzip），`opencv-C-dJGMTv.js`（11,327.95 kB raw / 3,837.21 kB gzip）保留为按需分块；在 `vite preview` 实测首屏 OpenCV 请求数为 0，选择 `clean.webm` 后加载 `opencv` 分块并完成端到端拼接，清除重选后不产生重复请求；Playwright Chromium 冒烟 E2E 42/42 通过（`v2 white` 首次出现一次 1397 vs 1400 偶发抖动，单独复跑通过）。沙箱预装 `webkit-2388` 与 `@playwright/test@1.51.0` 存在协议版本不匹配（`Emulation.setAuthCredentials`），未在本地跑通 `mobile-webkit` 及私有视频全量门禁，需由 CI 的 Chromium + WebKit 及本地全量视频门禁补足验证。
+
+## 2026-12-29 · ios-media-decode-01 · 改动前
+
+- 问题与原因 — `ios-media-decode`。原生 iOS 视频导入在帧提取阶段卡顿：`PicsewMediaAnalyzer` 在 Swift 并发协作线程上直接执行同步零容差 `AVAssetImageGenerator.copyCGImage` 循环，低分辨率提取未设置 `maximumSize` 而先按原分辨率解码最多 480 帧再 CPU 缩放，且 `PicsewNativeAppPipeline.run` 重复加载元数据并对 `filtered.cleanIndices` 分别解码灰度与彩色两遍。拟改为低分辨率单遍 `AVAssetReader` 顺序解码并应用 `preferredTransform`，所有同步解码移至专用后台队列并支持任务取消，全分辨率关键帧合并为单遍解码在内存同时产出彩色与灰度帧。设计见 [native-media-sequential-decode.md](docs/features/native-media-sequential-decode.md)。
+- 预期 — 低分辨率提取单遍顺序解码无随机寻帧；全分辨率关键帧每个索引仅解码一次；不阻塞 Swift 协作线程池且取消能及时中断；保持现有输出尺寸、像素方向、`PicsewAppPipelineStage.allCases` 进度顺序和公共接口兼容，不改动 `PicsewAlgorithm`。
+- 环境 — 基线提交 `977a462`（`main`），目标平台 iOS 18 / macOS 15（Swift 6.0）。当前沙盒为 Linux x86_64，本地运行日志与账本校验脚本，原生 Swift 包测试与 Xcode 模拟器构建由 GitHub Actions `macos-latest` 的 `ios-native-harness.yml` 执行验证。
+
+## 2026-12-29 · ios-media-decode-01 · 评估后
+
+- 实际改动 — 基于 `977a462`。新增设计文档 `docs/features/native-media-sequential-decode.md`。`apps/ios-native/Packages/PicsewMedia/Sources/PicsewMedia/PicsewMedia.swift` 将 `extractLowResolutionGrayFrames` 改为单遍顺序 `AVAssetReader` + `AVAssetReaderTrackOutput`（`32BGRA`）按 `frameIntervalSeconds` 采样并用归一化 `preferredTransform` CTM 直接缩放绘制灰度图；引入专用后台 `DispatchQueue` 与 `withTaskCancellationHandler` 取消标志桥接所有同步解码；新增 `PicsewFullResolutionCombinedKeyframeBatch` 与 `extractFullResolutionKeyframes` 单遍解码同时派生彩色和灰度帧，并保留旧公共方法委托至非阻塞实现。`apps/ios-native/Packages/PicsewAppCore/Sources/PicsewAppCore/PicsewAppCore.swift` 复用已加载元数据并调用合并关键帧接口，保持原阶段发射顺序。`apps/ios-native/Packages/PicsewMedia/Tests/PicsewMediaTests/PicsewMediaTests.swift` 新增合并关键帧单次解码、90° 旋转视频方向、任务取消及基线与优化提取耗时对比测试。`apps/ios-native/Packages/PicsewAppCore/Tests/PicsewAppCoreTests/PicsewAppCoreTests.swift` 新增管线关键帧单次解码断言测试。
+- 结果与证据 — 本地 Linux 沙盒通过 `node --test scripts/agent/check-improvement-log.test.mjs`、`npm run log:check -- --staged`、`node scripts/agent/check-ios-ledger.mjs` 和 `node --test scripts/agent/check-ios-ledger.test.mjs`。由于 Linux 沙盒缺少 Swift/Xcode/AVFoundation，`swift test`（`PicsewMedia`、`PicsewAlgorithm`、`PicsewAppCore`、`PicsewApp`）与 `xcodebuild` 模拟器构建未在本地执行，需通过 PR 的 `ios-native-harness.yml`（`macos-latest`）及真机实录复测验证最终吞吐与视觉一致性。
+
+## 2026-12-29 · ci-workflow-permissions-01 · 改动前
+
+- 问题与原因 — `ci-workflow-permissions`。`.github/workflows/deploy.yml` 与 `.github/workflows/ios-native-harness.yml` 均未声明 `permissions`，导致作业默认继承仓库级的 `GITHUB_TOKEN` 权限而非最小权限（CWE-250）。拟在两个工作流顶层显式声明 `permissions: { contents: read }`，避免后续新增作业意外继承写权限，同时不改变现有构建、测试、产物上传、SSH/SCP 部署及 iOS harness 流程。
+- 预期 — `.github/workflows/` 下全部工作流顶层仅授予 `contents: read`，不包含任何写权限；YAML 语法校验、`npm run log:check` 与 GitHub Actions 中的 `pull_request`/`push` 流水线均保持通过。
+- 环境 — 基线 `977a462`，本地沙箱静态 YAML/权限校验与 `scripts/agent/check-improvement-log.test.mjs`；运行时 `GITHUB_TOKEN` 权限生效需由 GitHub Actions CI 验证。
+
+## 2026-12-29 · ci-workflow-permissions-01 · 评估后
+
+- 实际改动 — 基于 `977a462`，为 `.github/workflows/deploy.yml` 和 `.github/workflows/ios-native-harness.yml` 在顶层 `on:` 与 `env:` 之间添加 `permissions:`（仅 `contents: read`），保留原有触发条件、步骤与部署逻辑不变。
+- 结果与证据 — Ruby `YAML.safe_load` 静态校验通过，确认 `.github/workflows/` 下两个文件顶层均为 `{"contents"=>"read"}` 且无作业级写权限；`node --test scripts/agent/check-improvement-log.test.mjs` 3/3 通过，`npm run log:check -- --staged` 与 `npm run log:check -- --base origin/main --head HEAD` 验证通过。沙箱无法本地执行 GitHub Actions 令牌签发与远端 SSH 部署，剩余验证依赖 PR 与主分支 CI 运行。
+
+## 2026-12-30 · workflow-concurrency-01 · 改动前
+
+- 问题与原因 — `workflow-concurrency`。`.github/workflows/deploy.yml` 与 `.github/workflows/ios-native-harness.yml` 均缺少顶层 `concurrency` 配置，PR 连续推送时旧运行与新运行在 `ubuntu-24.04` 和 `macos-latest` 上并行执行直至结束（最近 100 次运行中存在 3 组同分支 PR 重叠，最长重叠 8m 22s）。拟在两个工作流 `on:` 之后增加顶层 `concurrency`，按 `${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}` 分组并仅在 `pull_request` 事件启用 `cancel-in-progress`，避免中断 `push` 部署。
+- 预期 — PR 连续提交时自动取消同一 PR 的过期运行；`main`/`master` 的 `push` 事件保持 `cancel-in-progress: false`，排队执行以免中断 `/var/www/picsew/.staging` 原子发布；工作流契约单测与原有校验全部通过。
+- 环境 — 基线 `977a462`，本地 Node 22 / Vitest / ESLint / TypeScript / Vite / YAML 解析校验。
+
+## 2026-12-30 · workflow-concurrency-01 · 评估后
+
+- 实际改动 — 基于 `977a462`。`.github/workflows/deploy.yml` 与 `.github/workflows/ios-native-harness.yml` 在 `on:` 后添加顶层 `concurrency` 配置，使用 `group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}` 与 `cancel-in-progress: ${{ github.event_name == 'pull_request' }}`。`src/lib/deploy-workflow.test.ts` 新增工作流并发契约断言，校验两个工作流的顶层 `concurrency` 块位置及表达式。
+- 结果与证据 — YAML 解析校验两个工作流均通过。`npm run test:unit` 18 文件 88/88 通过（含 `src/lib/deploy-workflow.test.ts` 6/6）。`node --test scripts/agent/check-improvement-log.test.mjs` 3/3 通过。`npm run typecheck`、`npm run lint`（0 错误，7 条既有警告）与 `npm run build` 均通过。实际 GitHub Actions 取消行为需在 PR 推送后由 CI 运行时确认。
+
+## 2026-12-30 · ci-playwright-cache-01 · 改动前
+
+- 问题与原因 — `ci-playwright-cache`。`.github/workflows/deploy.yml` 每次 PR 和 push 都无缓存执行 `npx playwright install --with-deps chromium webkit`，即使 `package-lock.json` 已锁定 `@playwright/test` `1.51.0`；近 4 次运行每次耗费 43s–61s（占总耗时 16.5%–25.7%）重复下载相同浏览器二进制文件。拟在 `npm ci` 后读取锁定的 Playwright 版本，通过 `actions/cache@v4` 精确缓存 `~/.cache/ms-playwright`（不配置宽泛 `restore-keys`），命中缓存时仅执行 `npx playwright install-deps chromium webkit` 安装系统依赖，未命中时回退完整下载安装。
+- 预期 — 缓存键随 `runner.os`、`chromium-webkit` 和锁定版本号精确变化，升级 Playwright 时不会误用旧浏览器；缓存命中时跳过二进制下载但仍补齐 Ubuntu 系统库；不改变 typecheck、lint、单测、E2E 与原子发布步骤。
+- 环境 — 基线 `977a462`，本地 Node 20 与 GitHub Actions `ubuntu-24.04` 工作流配置，通过 `deploy-workflow.test.ts` 契约测试、项目检查与构建验证。
+
+## 2026-12-30 · ci-playwright-cache-01 · 评估后
+
+- 实际改动 — 基于 `977a462`。`.github/workflows/deploy.yml` 在 `Install dependencies` 后新增 `Read Playwright version` 步骤读取 `package-lock.json` 中 `packages["node_modules/@playwright/test"].version` 并写入 `$GITHUB_OUTPUT`，新增 `Cache Playwright browsers`（`actions/cache@v4` 缓存 `~/.cache/ms-playwright`，无 `restore-keys`），并将安装拆分为缓存未命中时的 `npx playwright install --with-deps chromium webkit` 与缓存命中时的 `npx playwright install-deps chromium webkit`。`src/lib/deploy-workflow.test.ts` 增加 Playwright 缓存契约测试，校验版本读取、缓存配置、步骤顺序和命中/未命中分支。
+- 结果与证据 — 本地执行版本提取命令输出 `version=1.51.0`；`node --test scripts/agent/check-improvement-log.test.mjs` 3/3 通过；`npm run typecheck` 零错误；`npm run lint` 零错误、7 条既有警告；`npm run test:unit` 18 文件 89/89 通过（含 `deploy-workflow.test.ts` 7/7）；`npm run build` 成功。GitHub Actions 真实缓存命中耗时收益需在 PR 合入后的连续 CI 运行中观测；沙箱环境无本地私有录屏，未运行私有录屏视频门禁。
+
+## 2026-12-30 · ci-playwright-cache-02 · 改动前
+
+- 问题与原因 — `ci-playwright-cache`。合入最新 `origin/main`（`cbf8df1`，PR #65）后，`.github/workflows/deploy.yml` 已拆分为无浏览器的 `verify-core`、三引擎矩阵 `verify-browsers`（`chromium`、`firefox`、`mobile-webkit`）与 `deploy`。原 `ci-playwright-cache-01` 的缓存步骤留在 `verify-core` 冲突位置将不再服务于实际浏览器安装；拟将 Playwright 版本读取、精确缓存与缓存命中/未命中安装拆分迁移至 `verify-browsers`，按 `${{ matrix.install }}` 独立分键，并同步更新 `src/lib/deploy-workflow.test.ts` 契约测试。
+- 预期 — `verify-core` 保持无浏览器；`verify-browsers` 三个矩阵任务各自按 `playwright-${{ runner.os }}-${{ matrix.install }}-${{ steps.playwright-version.outputs.version }}` 精确缓存 `~/.cache/ms-playwright`（无 `restore-keys`），缓存命中时仅运行 `npx playwright install-deps ${{ matrix.install }}`，未命中时运行 `npx playwright install --with-deps ${{ matrix.install }}`；所有单测、类型检查、lint、构建与日志检查通过。
+- 环境 — 合并基线 `cbf8df1`（`origin/main`）与 PR #75 `f8421ef`，本地 Node 20 与 `ubuntu-24.04` 工作流配置，通过 YAML 解析、契约单测、项目检查与构建验证。
+
+## 2026-12-30 · ci-playwright-cache-02 · 评估后
+
+- 实际改动 — 合并 `origin/main`（`cbf8df1`）并解决冲突：在 `.github/workflows/deploy.yml` 中移除 `verify-core` 的冲突 Playwright 缓存步骤，在 `verify-browsers` 的 `Install dependencies` 后新增 `Read Playwright version`、`Cache Playwright browser (${{ matrix.install }})`（`actions/cache@v4` 精确缓存 `~/.cache/ms-playwright`，键为 `playwright-${{ runner.os }}-${{ matrix.install }}-${{ steps.playwright-version.outputs.version }}`，无 `restore-keys`）以及按 `cache-hit` 分支的 `Install Playwright browser (${{ matrix.install }})` 与 `Install Playwright OS dependencies (${{ matrix.install }})`；在 `src/lib/deploy-workflow.test.ts` 中将 Playwright 缓存契约测试范围限定到 `verify-browsers` 作业并校验矩阵键与步骤顺序。
+- 结果与证据 — `js-yaml` 解析 `.github/workflows/deploy.yml` 通过（`verify-core`、`verify-browsers`、`deploy`）；`node --test scripts/agent/check-improvement-log.test.mjs` 3/3 通过；`npm run typecheck` 零错误；`npm run lint` 零错误（7 条既有警告）；`npm run test:unit` 18 文件 105/105 通过（含 `deploy-workflow.test.ts` 9/9）；`npm run build` 成功（`10.69s`）。沙箱环境未安装 `ffmpeg`/`ffprobe` 且无私有录屏，未在本地运行 `npm run test:video:gate`，将由 GitHub Actions `verify-core` 与 `verify-browsers` 矩阵验证。
+
+## 2026-12-30 · build-config-cleanup-01 · 改动前
+
+- 问题与原因 — `build-config-cleanup`。`vite.config.ts` 保留了 38 条固定版本的 Figma Make 别名以及在 ESM 包中使用 CommonJS `__dirname` 的未使用 `@` 别名；`tsconfig.json` 定义了与 Vite 冲突且未被 `src/` 或 `e2e/` 引用的 `baseUrl` 和 `~/*` 映射；`vite.config.ts` 还保留了自提交 `d3834eb` 引入但未验证必要性的 `define.global: 'globalThis'` 垫片。拟删除所有未使用的别名与路径映射，并在真实浏览器运行生产构建验证 `@techstark/opencv-js` 是否仍需 `define.global`。
+- 预期 — Vite、TypeScript 和 Vitest 直接解析标准相对路径与 `node_modules` 依赖，保留 `manualChunks` 与 `server` 配置不变；`npm run check`、`npm run test:unit`、`npm run build` 及浏览器加载 `@techstark/opencv-js` 均无报错且无 `global` 运行时异常。
+- 环境 — 基线 `977a462`，Linux 沙箱 Node 22、Playwright Chromium/WebKit 与本机 Chrome，分别验证静态检查、单元测试、生产构建及预览页真机浏览器 OpenCV 拼接。
+
+## 2026-12-30 · build-config-cleanup-01 · 评估后
+
+- 实际改动 — 基于 `977a462`。`vite.config.ts` 移除未使用的 `path` 导入、38 条固定版本别名、`@` 别名及空的 `alias` 块，并在真机浏览器验证无 `global` 报错后移除 `define.global: 'globalThis'`，完整保留 `resolve.extensions`、`build.rollupOptions.output.manualChunks` 与 `server` 配置。`tsconfig.json` 移除未使用的 `baseUrl` 与 `paths`（`~/*`）。
+- 结果与证据 — `npm run check` 零错误、7 条原有警告；`npm run test:unit` 18 文件 86/86 通过；`npm run build` 成功；`node --test scripts/agent/check-improvement-log.test.mjs` 3/3 通过；生产构建通过 `vite preview` 在无头 Chrome 中加载 `@techstark/opencv-js` 并完成 `test-video.mp4` 拼接，零 `console.error` 与 `pageerror`；`PICSEW_VIDEO_E2E=1 npx playwright test --grep-invert "\[video\]"` 41/41 通过（含 10 项 V1/V2 OpenCV 悬浮层拼接）。沙箱缺少本地私有样本 `demo5.mp4` 与 `fixtures/recordings/`，未执行完整本地视频门禁 `npm run test:video:gate`。
+
+## 2026-12-30 · react-18-types-01 · 改动前
+
+- 问题与原因 — `react-18-types`。`package.json` 将 `react` 和 `react-dom` 固定在 `^18.3.1`（锁文件解析为 `18.3.1`），但 `@types/react` 与 `@types/react-dom` 声明为 `^19.0.0`（解析为 `19.2.2`），导致 TypeScript 按 React 19 类型而非实际 React 18.3 运行时校验代码。Web 端处于维护模式，不升级 React 19 运行时，拟将两个类型包对齐至 `^18.3.0` 并重新生成锁文件，仅在发现 React 19 类型假设时修正受影响的类型标注。
+- 预期 — `@types/react` 与 `@types/react-dom` 在 `package.json` 与 `package-lock.json` 中全部解析为 React 18.3 系列且无嵌套 React 19 类型包；`npm run typecheck`、`npm run lint`、`npm run check`、`npm run build` 与 `npm run test:unit` 全部通过；浏览器和原生 iOS 运行时行为保持不变。
+- 环境 — 基线 `977a462`，Linux 沙箱（Node v22.23.5 / npm 10.9.9），执行 `npm install`、锁文件核查、`npm run check`、`npm run build`、`npm run test:unit`、日志检查及 E2E 验证。
+
+## 2026-12-30 · react-18-types-01 · 评估后
+
+- 实际改动 — 基于 `977a462`。`package.json` 将 `devDependencies` 中的 `@types/react` 与 `@types/react-dom` 从 `^19.0.0` 调整为 `^18.3.0`，保持 `react` 与 `react-dom` 为 `^18.3.1`。`package-lock.json` 通过 `npm install` 重新生成，解析为 `@types/react@18.3.33` 与 `@types/react-dom@18.3.7` 且无嵌套 React 19 类型包。`src/` 下未发现 React 19 类型不兼容，未修改业务代码。
+- 结果与证据 — `npm ci` 成功；`npm run typecheck` 通过；`npm run lint` 与 `npm run check` 零错误（7 条既有 Playwright 规则警告）；`npm run build` 成功（含既有包体积提示）；`npm run test:unit` 18 个测试文件 86/86 通过；`node --test scripts/agent/check-improvement-log.test.mjs` 3/3 通过。受沙箱预装 Playwright 浏览器版本（chromium-1255）与项目 `@playwright/test@1.51.0` 预期（chromium_headless_shell-1161）不一致及缺少本地私有录屏样本限制，未能在此沙箱运行 `npm run test:e2e:smoke` 与 `npm run test:video:gate`；该变更仅涉及开发期类型依赖，不改变运行时行为，完整 E2E 与视频回归由 CI 及本地有完整样本的环境复核。
+
+## 2026-12-30 · dead-ui-cleanup-01 · 改动前
+
+- 问题与原因 — `dead-ui-cleanup`。`src/components/ui/` 中 48 个模块有 41 个在生产入口和测试中不可达（其中 40 个严格无引用，`dialog.tsx` 仅被未引用的 `src/components/FeedbackDialog.tsx` 导入），连带在 `package.json` 保留了 31 个无生产调用方的 UI 运行时依赖，并在 `vite.config.ts` 的 `manualChunks['ui-components']` 中列出了 22 个未使用的 `@radix-ui/*` 包。拟删除 40 个严格无引用的 UI 模块、移除 31 个未用依赖并同步锁文件、精简 `manualChunks['ui-components']` 仅保留 4 个活跃 Radix 包；暂保留 `src/components/ui/dialog.tsx` 直至 `FeedbackDialog.tsx` 另行清理，且不改动单独跟踪的 `resolve.alias`。
+- 预期 — 删除后零悬空导入，保留的 7 个可达 UI 模块及 `dialog.tsx` 行为和导出签名不变，`vite build` 正常产出 `vendor`、`ui-components` 和 `opencv` 分块，`npm run check`、`npm run test:unit`、`npm run build` 和 E2E 冒烟测试全部通过，页面视觉与交互无回归。
+- 环境 — 基线 `977a462`，Linux 沙箱 Node v22 / npm 10，运行 `npm run check`、`npm run test:unit`、`npm run build`、`npm run test:e2e:smoke` 和 `npm run log:check`。
+
+## 2026-12-30 · dead-ui-cleanup-01 · 评估后
+
+- 实际改动 — 基于 `977a462`，删除 40 个严格无引用 UI 模块：`src/components/ui/accordion.tsx`、`src/components/ui/alert-dialog.tsx`、`src/components/ui/alert.tsx`、`src/components/ui/aspect-ratio.tsx`、`src/components/ui/avatar.tsx`、`src/components/ui/badge.tsx`、`src/components/ui/breadcrumb.tsx`、`src/components/ui/calendar.tsx`、`src/components/ui/carousel.tsx`、`src/components/ui/chart.tsx`、`src/components/ui/checkbox.tsx`、`src/components/ui/collapsible.tsx`、`src/components/ui/command.tsx`、`src/components/ui/context-menu.tsx`、`src/components/ui/drawer.tsx`、`src/components/ui/dropdown-menu.tsx`、`src/components/ui/form.tsx`、`src/components/ui/hover-card.tsx`、`src/components/ui/input-otp.tsx`、`src/components/ui/menubar.tsx`、`src/components/ui/navigation-menu.tsx`、`src/components/ui/pagination.tsx`、`src/components/ui/popover.tsx`、`src/components/ui/progress.tsx`、`src/components/ui/radio-group.tsx`、`src/components/ui/resizable.tsx`、`src/components/ui/scroll-area.tsx`、`src/components/ui/separator.tsx`、`src/components/ui/sheet.tsx`、`src/components/ui/sidebar.tsx`、`src/components/ui/skeleton.tsx`、`src/components/ui/slider.tsx`、`src/components/ui/sonner.tsx`、`src/components/ui/switch.tsx`、`src/components/ui/table.tsx`、`src/components/ui/tabs.tsx`、`src/components/ui/toggle-group.tsx`、`src/components/ui/toggle.tsx`、`src/components/ui/tooltip.tsx`、`src/components/ui/use-mobile.ts`；在 `package.json` 移除 31 个未用 UI 依赖并重新生成 `package-lock.json`；在 `vite.config.ts` 将 `manualChunks['ui-components']` 精简为 `@radix-ui/react-dialog`、`@radix-ui/react-label`、`@radix-ui/react-select` 和 `@radix-ui/react-slot`。
+- 结果与证据 — `npm run check` 零错误（7 条原有 e2e 警告）；`npm run test:unit` 18 文件 86/86 通过；`npm run build` 成功产出 `vendor`、`ui-components`（79.95 kB）和 `opencv` 分块；`node --test scripts/agent/check-improvement-log.test.mjs` 3/3 通过；`npm run test:e2e:smoke` 中 Chromium 41/41 通过（沙箱预装 WebKit 2388 与 Playwright 1.51.0 存在 `Emulation.setAuthCredentials` 协议不匹配，未能在本地运行 WebKit 套件，待 CI 验证）；已通过无头 Chrome 截图验证首页与引导弹窗渲染无异常。剩余风险：`src/components/ui/dialog.tsx` 仍因 `FeedbackDialog.tsx` 存在而暂留，需随其清理一同删除；本地沙箱未执行含 WebKit 的全量 `test:video:gate`，需依赖 CI/本地完整环境复核。
+
+## 2026-12-30 · typed-failure-codes-01 · 改动前
+
+- 问题与原因 — `typed-failure-codes`。Web 端拼接失败将不同原因（帧数不足、无滚动运动、无可用关键帧、重叠不可靠、解码失败等）合并为 `empty_output` 或 `processing_failed`，只展示单行通用提示且无直接反馈入口；原生 iOS 端直接展示包含底层视觉术语的 `error.localizedDescription`，且 `PicsewPalette` 缺少语义错误色。拟在 Web 与原生 iOS 建立共享的类型化失败码，映射为通俗的原因说明与恢复建议，在 Web 内联错误横幅中提供一键附带日志反馈入口，并为原生 iOS 补充亮暗自适应 `error` / `errorSubtle` 语义色令牌。不改动核心拼接阈值，不新增后端接口。
+- 预期 — Web 端各类失败均显示对应本地化原因与操作指引，点击“Report issue / 反馈问题”可直接打开 `FeedbackPage` 并保留 `lastProcessingError` 与 `processingLogs`，清除或更换视频时自动清除错误状态；原生 iOS 端所有 `PicsewAlgorithm` 与 `PicsewMedia` 错误均映射为通俗指引并使用语义错误色渲染，保持现有上传卡片与正常拼接路径不变。
+- 环境 — 基线 `main`，Linux 沙箱运行 `npm run check`、`npm run test:unit`、`npm run build`、Playwright E2E 冒烟与视觉截图检查；原生 iOS Swift 单测随 macOS CI（`ios-native-harness.yml`）验证。
+
+## 2026-12-30 · typed-failure-codes-01 · 评估后
+
+- 实际改动 — 基于 `main`，先在 `docs/features/typed-failure-codes-error-banners.md` 记录设计与验收。Web 端新增 `src/lib/stitching-errors.ts` 定义 6 类类型化失败码与 `StitchingError`，在 `src/lib/picsew.ts`、`src/lib/scroll-trajectory.ts` 与 `src/lib/analytics-events.ts` 保留具体失败分类并接入埋点白名单；在 `src/App.tsx`、`src/components/VideoUpload.tsx`、`src/components/FeedbackForm.tsx`、`src/styles/product.css`、`src/locales/en.json` 与 `src/locales/zh.json` 实现按原因本地化的内联语义错误横幅、亮暗高对比样式和一键带日志跳转反馈页。原生 iOS 端在 `apps/ios-native/Packages/PicsewDesignSystem/Sources/PicsewDesignSystem/PicsewDesignSystem.swift` 新增自适应 `error` / `errorSubtle` 令牌，新增 `apps/ios-native/PicsewApp/Core/PicsewFailurePresentation.swift` 并在 `apps/ios-native/PicsewApp/Core/PicsewAppShellModel.swift` 映射所有 `PicsewAlgorithm` 与 `PicsewMedia` 错误为通俗指引，在 `apps/ios-native/PicsewApp/Features/Upload/UploadFeature.swift` 使用语义错误色渲染错误横幅。测试更新覆盖 `src/lib/picsew-result.test.ts`、`src/lib/scroll-v2.test.ts`、`src/lib/analytics-events.test.ts`、`src/components/VideoUpload.test.tsx`、`e2e/analytics.spec.ts`、`e2e/web-ui.spec.ts`、`apps/ios-native/Packages/PicsewDesignSystem/Tests/PicsewDesignSystemTests/PicsewDesignSystemTests.swift` 与 `apps/ios-native/PicsewApp/Tests/PicsewAppTests/PicsewAppTests.swift`。
+- 结果与证据 — `npm run check` 零错误（7 条既有 Playwright 警告），`npm run test:unit` 18 文件 91/91 通过，`npm run build` 成功，`node --test scripts/agent/check-improvement-log.test.mjs` 3/3 通过，`npm run ios:harness:check` 通过。使用系统 Chrome 运行 `PICSEW_VIDEO_E2E=1 npx playwright test e2e/analytics.spec.ts e2e/web-ui.spec.ts` 28/28 通过、`e2e/picsew.spec.ts --grep-invert "\[video\]"` 4/4 通过，并目检亮/暗模式错误横幅截图无遮挡与对比度问题。剩余风险：Linux 沙箱未安装 Swift/Xcode 且缺少私有录屏样本，未在本地运行 `xcodebuild`/Swift 单测与全量 `npm run test:video:gate`，需由 macOS CI（`ios-native-harness.yml`）与 GitHub Actions `deploy.yml` 补充验证。
+
+## 2026-12-30 · typed-failure-codes-02 · 改动前
+
+- 问题与原因 — `typed-failure-codes`。将最新的 `origin/main`（含 V2 位姿图优化、`FrameSource` 抽象与 `ProcessingFailureReason`）合并到特性分支时，在错误处理、文案与上传组件存在合并冲突。需在保留主分支全部 V2 改进与 `ProcessingError` / `onFailureReason` 契约的前提下，将 `ProcessingFailureReason` 映射到共享 `StitchingFailureCode`，保持内联语义错误横幅与“反馈问题”入口正常工作。
+- 预期 — 合并后所有单元测试、类型检查、构建、E2E 冒烟与日志门禁均通过，不丢失主分支的 `FrameSource` / `processFrameSource` / `ProcessingFailureReason` 能力，也不回退本 PR 的类型化错误横幅与反馈跳转体验。
+- 环境 — 特性分支合并 `origin/main`（`cbf8df1`），Linux 沙箱验证 `npm run check`、`npm run test:unit`、`npm run build`、Playwright E2E 与 `npm run log:check`。
+
+## 2026-12-30 · typed-failure-codes-02 · 评估后
+
+- 实际改动 — 在 `src/lib/stitching-errors.ts` 新增 `mapProcessingFailureReasonToCode` 映射 `ProcessingFailureReason` 到 `StitchingFailureCode`；在 `src/lib/scroll-trajectory.ts` 保留主分支 V2 位姿图改进与 `ProcessingError`；在 `src/lib/picsew.ts` 融合 `FrameSource`、`createBrowserVideoFrameSource`、`stitchFrameSourceToMat`、`processFrameSource` 与 `processVideo` 的类型化返回值及 `onFailureReason` 回调；在 `src/App.tsx`、`src/components/VideoUpload.tsx`、`src/locales/en.json`、`src/locales/zh.json` 保留内联错误横幅与 `Report issue` 入口并兼容 `output_too_large` 提示；更新 `src/lib/scroll-v2.test.ts` 中 `processVideo` 返回状态断言。
+- 结果与证据 — `npm run check` 零错误（7 条既有 Playwright 警告），`npm run test:unit` 18 文件 107/107 通过，`npm run build` 成功，`node --test scripts/agent/check-improvement-log.test.mjs` 3/3 通过，`npm run ios:harness:check` 通过，`PICSEW_VIDEO_E2E=1 npx playwright test e2e/analytics.spec.ts e2e/web-ui.spec.ts` 28/28 通过。
+
+## 2026-12-30 · upload-alerts-failure-recovery-cancel-03 · 改动前
+
+- 问题与原因 — `upload-alerts-failure-recovery-cancel`。将最新 `origin/main`（`1c2b9c7`，包含 PR #82 的 6 类类型化拼接失败码与语义错误横幅、PR #80/#78/#77 清理与依赖对齐、PR #68 原生顺序解码）合并到 PR #81 时，在上传提示、处理取消、iOS ShellModel 与测试文件存在合并冲突。需保留主分支的 `StitchingFailureCode`、`product-error-banner` 和 `PicsewStitchingFailureMapper` 语义错误横幅，同时保留本分支的上传文件类型即时校验（`isSupportedVideoFile` / `unsupportedFile`）、Web 与原生 iOS 协作式取消处理（`AbortSignal` / `cancelProcessing()`）以及原生端内联 `Report issue` 入口。
+- 预期 — 合并后所有类型检查、静态检查、单元测试、构建、Playwright E2E 与 `log:check` 均通过，无功能回退或冲突残留。
+- 环境 — 特性分支合并 `origin/main`（`1c2b9c7`），Linux 沙箱运行 `npm run check`、`npm run test:unit`、`npm run build`、`PICSEW_VIDEO_E2E=1 npx playwright test e2e/web-ui.spec.ts e2e/analytics.spec.ts`、`npx prettier --check` 与 `npm run log:check`。
+
+## 2026-12-30 · upload-alerts-failure-recovery-cancel-03 · 评估后
+
+- 实际改动 — 在 `src/lib/stitching-errors.ts` 将 `"cancelled"` 并入 `ProcessVideoResult`；在 `src/lib/picsew.ts` 合并 `AbortSignal` 取消逻辑与 `StitchingError` 类型化错误及 `onFailureCode` 回调；在 `src/App.tsx` 与 `src/components/VideoUpload.tsx` 保留主分支 6 类 `StitchingFailureCode` 语义错误横幅与 `onReportIssue`，同时保留 `isSupportedVideoFile` 校验与 `unsupportedFile` 提示、`AbortController` 取消与 `processing_cancelled` 埋点；同步合并 `src/locales/en.json`、`src/locales/zh.json`、`src/styles/product.css`、`src/lib/picsew-result.test.ts`、`src/lib/analytics-events.test.ts`、`src/components/VideoUpload.test.tsx`、`e2e/analytics.spec.ts` 与 `e2e/web-ui.spec.ts`；在 `apps/ios-native/PicsewApp/Core/PicsewAppShellModel.swift` 合并 `Task`/`processingToken` 取消机制与 `PicsewStitchingFailureMapper` 错误映射，在 `apps/ios-native/PicsewApp/Features/Upload/UploadFeature.swift` 保留语义错误横幅样式并整合内联 `Report issue` 按钮。
+- 结果与证据 — `npm run check` 零错误（7 条既有 Playwright 警告）；`npm run test:unit` 18 文件 121/121 通过；`npm run build` 成功；`node --test scripts/agent/check-improvement-log.test.mjs` 3/3 通过；`npx prettier --check` 全部通过；`PICSEW_VIDEO_E2E=1 npx playwright test e2e/web-ui.spec.ts e2e/analytics.spec.ts` 30/30 通过；`npm run log:check` 通过。原生 iOS Swift 单测待 macOS CI（`ios-native-harness.yml`）验证。
+
