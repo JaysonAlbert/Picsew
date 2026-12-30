@@ -26,7 +26,7 @@ export function FeedbackPage({
   const { t } = useTranslation();
 
   return (
-    <div className="mx-auto max-w-md">
+    <div className="mx-auto max-w-[460px]">
       <Card
         className="app-stage-card overflow-hidden"
         data-testid="feedback-page"
