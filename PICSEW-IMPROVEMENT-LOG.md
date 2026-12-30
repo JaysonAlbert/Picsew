@@ -212,3 +212,47 @@
 
 - 实际改动 — 合并 `origin/main`（`7aac234`，引入 `.github/workflows/deploy.yml`、`.github/workflows/ios-native-harness.yml` 与 `src/lib/deploy-workflow.test.ts` 的工作流顶层 `concurrency` 配置及契约单测），并在 `PICSEW-IMPROVEMENT-LOG.md` 中保留当前分支既有记录前缀后按序追加 `origin/main` 的 `workflow-concurrency-01` 记录及本次合并记录。
 - 结果与证据 — Ruby `YAML.safe_load` 校验 `.github/workflows/deploy.yml` 与 `.github/workflows/ios-native-harness.yml` 均同时保留顶层 `permissions` 与 `concurrency`；`npm run check`（0 错误，7 条既有警告）、`npm run test:unit`（20 个测试文件 122/122 项通过，含 `src/lib/deploy-workflow.test.ts` 8/8）、`npm run build`、`npm run ios:harness:check`、`node --test scripts/agent/check-improvement-log.test.mjs`（3/3）以及 `npm run log:check -- --staged` 与 `npm run log:check -- --base origin/main --head HEAD` 均通过。当前 Linux 沙箱未安装 `ffmpeg`/`ffprobe` 与 `swift`/`xcodebuild`，相关视频门禁与原生 iOS 编译测试由 GitHub Actions CI 验证。
+
+## 2026-12-30 · ci-playwright-cache-01 · 改动前
+
+- 问题与原因 — `ci-playwright-cache`。`.github/workflows/deploy.yml` 每次 PR 和 push 都无缓存执行 `npx playwright install --with-deps chromium webkit`，即使 `package-lock.json` 已锁定 `@playwright/test` `1.51.0`；近 4 次运行每次耗费 43s–61s（占总耗时 16.5%–25.7%）重复下载相同浏览器二进制文件。拟在 `npm ci` 后读取锁定的 Playwright 版本，通过 `actions/cache@v4` 精确缓存 `~/.cache/ms-playwright`（不配置宽泛 `restore-keys`），命中缓存时仅执行 `npx playwright install-deps chromium webkit` 安装系统依赖，未命中时回退完整下载安装。
+- 预期 — 缓存键随 `runner.os`、`chromium-webkit` 和锁定版本号精确变化，升级 Playwright 时不会误用旧浏览器；缓存命中时跳过二进制下载但仍补齐 Ubuntu 系统库；不改变 typecheck、lint、单测、E2E 与原子发布步骤。
+- 环境 — 基线 `977a462`，本地 Node 20 与 GitHub Actions `ubuntu-24.04` 工作流配置，通过 `deploy-workflow.test.ts` 契约测试、项目检查与构建验证。
+
+## 2026-12-30 · ci-playwright-cache-01 · 评估后
+
+- 实际改动 — 基于 `977a462`。`.github/workflows/deploy.yml` 在 `Install dependencies` 后新增 `Read Playwright version` 步骤读取 `package-lock.json` 中 `packages["node_modules/@playwright/test"].version` 并写入 `$GITHUB_OUTPUT`，新增 `Cache Playwright browsers`（`actions/cache@v4` 缓存 `~/.cache/ms-playwright`，无 `restore-keys`），并将安装拆分为缓存未命中时的 `npx playwright install --with-deps chromium webkit` 与缓存命中时的 `npx playwright install-deps chromium webkit`。`src/lib/deploy-workflow.test.ts` 增加 Playwright 缓存契约测试，校验版本读取、缓存配置、步骤顺序和命中/未命中分支。
+- 结果与证据 — 本地执行版本提取命令输出 `version=1.51.0`；`node --test scripts/agent/check-improvement-log.test.mjs` 3/3 通过；`npm run typecheck` 零错误；`npm run lint` 零错误、7 条既有警告；`npm run test:unit` 18 文件 89/89 通过（含 `deploy-workflow.test.ts` 7/7）；`npm run build` 成功。GitHub Actions 真实缓存命中耗时收益需在 PR 合入后的连续 CI 运行中观测；沙箱环境无本地私有录屏，未运行私有录屏视频门禁。
+
+## 2026-12-30 · ci-playwright-cache-02 · 改动前
+
+- 问题与原因 — `ci-playwright-cache`。合入最新 `origin/main`（`cbf8df1`，PR #65）后，`.github/workflows/deploy.yml` 已拆分为无浏览器的 `verify-core`、三引擎矩阵 `verify-browsers`（`chromium`、`firefox`、`mobile-webkit`）与 `deploy`。原 `ci-playwright-cache-01` 的缓存步骤留在 `verify-core` 冲突位置将不再服务于实际浏览器安装；拟将 Playwright 版本读取、精确缓存与缓存命中/未命中安装拆分迁移至 `verify-browsers`，按 `${{ matrix.install }}` 独立分键，并同步更新 `src/lib/deploy-workflow.test.ts` 契约测试。
+- 预期 — `verify-core` 保持无浏览器；`verify-browsers` 三个矩阵任务各自按 `playwright-${{ runner.os }}-${{ matrix.install }}-${{ steps.playwright-version.outputs.version }}` 精确缓存 `~/.cache/ms-playwright`（无 `restore-keys`），缓存命中时仅运行 `npx playwright install-deps ${{ matrix.install }}`，未命中时运行 `npx playwright install --with-deps ${{ matrix.install }}`；所有单测、类型检查、lint、构建与日志检查通过。
+- 环境 — 合并基线 `cbf8df1`（`origin/main`）与 PR #75 `f8421ef`，本地 Node 20 与 `ubuntu-24.04` 工作流配置，通过 YAML 解析、契约单测、项目检查与构建验证。
+
+## 2026-12-30 · ci-playwright-cache-02 · 评估后
+
+- 实际改动 — 合并 `origin/main`（`cbf8df1`）并解决冲突：在 `.github/workflows/deploy.yml` 中移除 `verify-core` 的冲突 Playwright 缓存步骤，在 `verify-browsers` 的 `Install dependencies` 后新增 `Read Playwright version`、`Cache Playwright browser (${{ matrix.install }})`（`actions/cache@v4` 精确缓存 `~/.cache/ms-playwright`，键为 `playwright-${{ runner.os }}-${{ matrix.install }}-${{ steps.playwright-version.outputs.version }}`，无 `restore-keys`）以及按 `cache-hit` 分支的 `Install Playwright browser (${{ matrix.install }})` 与 `Install Playwright OS dependencies (${{ matrix.install }})`；在 `src/lib/deploy-workflow.test.ts` 中将 Playwright 缓存契约测试范围限定到 `verify-browsers` 作业并校验矩阵键与步骤顺序。
+- 结果与证据 — `js-yaml` 解析 `.github/workflows/deploy.yml` 通过（`verify-core`、`verify-browsers`、`deploy`）；`node --test scripts/agent/check-improvement-log.test.mjs` 3/3 通过；`npm run typecheck` 零错误；`npm run lint` 零错误（7 条既有警告）；`npm run test:unit` 18 文件 105/105 通过（含 `deploy-workflow.test.ts` 9/9）；`npm run build` 成功（`10.69s`）。沙箱环境未安装 `ffmpeg`/`ffprobe` 且无私有录屏，未在本地运行 `npm run test:video:gate`，将由 GitHub Actions `verify-core` 与 `verify-browsers` 矩阵验证。
+
+## 2026-12-30 · build-config-cleanup-01 · 改动前
+
+- 问题与原因 — `build-config-cleanup`。`vite.config.ts` 保留了 38 条固定版本的 Figma Make 别名以及在 ESM 包中使用 CommonJS `__dirname` 的未使用 `@` 别名；`tsconfig.json` 定义了与 Vite 冲突且未被 `src/` 或 `e2e/` 引用的 `baseUrl` 和 `~/*` 映射；`vite.config.ts` 还保留了自提交 `d3834eb` 引入但未验证必要性的 `define.global: 'globalThis'` 垫片。拟删除所有未使用的别名与路径映射，并在真实浏览器运行生产构建验证 `@techstark/opencv-js` 是否仍需 `define.global`。
+- 预期 — Vite、TypeScript 和 Vitest 直接解析标准相对路径与 `node_modules` 依赖，保留 `manualChunks` 与 `server` 配置不变；`npm run check`、`npm run test:unit`、`npm run build` 及浏览器加载 `@techstark/opencv-js` 均无报错且无 `global` 运行时异常。
+- 环境 — 基线 `977a462`，Linux 沙箱 Node 22、Playwright Chromium/WebKit 与本机 Chrome，分别验证静态检查、单元测试、生产构建及预览页真机浏览器 OpenCV 拼接。
+
+## 2026-12-30 · build-config-cleanup-01 · 评估后
+
+- 实际改动 — 基于 `977a462`。`vite.config.ts` 移除未使用的 `path` 导入、38 条固定版本别名、`@` 别名及空的 `alias` 块，并在真机浏览器验证无 `global` 报错后移除 `define.global: 'globalThis'`，完整保留 `resolve.extensions`、`build.rollupOptions.output.manualChunks` 与 `server` 配置。`tsconfig.json` 移除未使用的 `baseUrl` 与 `paths`（`~/*`）。
+- 结果与证据 — `npm run check` 零错误、7 条原有警告；`npm run test:unit` 18 文件 86/86 通过；`npm run build` 成功；`node --test scripts/agent/check-improvement-log.test.mjs` 3/3 通过；生产构建通过 `vite preview` 在无头 Chrome 中加载 `@techstark/opencv-js` 并完成 `test-video.mp4` 拼接，零 `console.error` 与 `pageerror`；`PICSEW_VIDEO_E2E=1 npx playwright test --grep-invert "\[video\]"` 41/41 通过（含 10 项 V1/V2 OpenCV 悬浮层拼接）。沙箱缺少本地私有样本 `demo5.mp4` 与 `fixtures/recordings/`，未执行完整本地视频门禁 `npm run test:video:gate`。
+
+## 2026-12-30 · static-screenshot-stitching-07 · 改动前
+
+- 问题与原因 — `static-screenshot-stitching`。PR #85 的基线分支 `origin/main` 新增合入 #75（`bbecd4d`，在 `deploy.yml` 的 `verify-browsers` 矩阵作业中缓存 Playwright 浏览器二进制文件并补充契约单测）与 #77（`5444d1c`，移除 `vite.config.ts` 过时别名与 `define.global` 垫片及 `tsconfig.json` 未使用路径映射），导致与特性分支在 `PICSEW-IMPROVEMENT-LOG.md` 发生合并冲突。
+- 预期 — 合并 `origin/main`（`5444d1c`）并解决 `PICSEW-IMPROVEMENT-LOG.md` 冲突，完整保留 `origin/main` 的 Playwright 缓存配置、构建配置清理及本分支静态截图拼接改动；`npm run check`、`npm run test:unit`、`npm run build`、Chrome `e2e/web-ui.spec.ts`、`npm run ios:harness:check`、YAML 校验及 `npm run log:check` 均通过。
+- 环境 — 基于 `b67eecc` 合并 `origin/main`（`5444d1c`），Linux 沙箱 Node 22 + Vitest + Playwright Chrome + Ruby YAML 校验；无头 FFmpeg 视频门禁、多浏览器 E2E 矩阵与原生 iOS Swift/Xcode 编译测试由 GitHub Actions CI 执行。
+
+## 2026-12-30 · static-screenshot-stitching-07 · 评估后
+
+- 实际改动 — 合并 `origin/main`（`5444d1c`，引入 `.github/workflows/deploy.yml` 与 `src/lib/deploy-workflow.test.ts` 的 Playwright 浏览器缓存配置及契约单测，以及 `vite.config.ts` 与 `tsconfig.json` 的过时别名与全局垫片清理），并在 `PICSEW-IMPROVEMENT-LOG.md` 中保留当前分支既有记录前缀后按序追加 `origin/main` 的 `ci-playwright-cache-01`、`ci-playwright-cache-02`、`build-config-cleanup-01` 记录及本次合并记录。
+- 结果与证据 — Ruby `YAML.safe_load` 校验 `.github/workflows/deploy.yml` 通过；`npm run check`（0 错误，7 条既有警告）、`npm run test:unit`（20 个测试文件 125/125 项通过，含 `src/lib/deploy-workflow.test.ts` 11/11）、`npm run build`、`PICSEW_VIDEO_E2E=1 npx playwright test e2e/web-ui.spec.ts --project=chrome-video`（18/18 通过，含静态截图端到端拼接）、`npm run ios:harness:check`、`node --test scripts/agent/check-improvement-log.test.mjs`（3/3）以及 `npm run log:check -- --staged` 与 `npm run log:check -- --base origin/main --head HEAD` 均通过。当前 Linux 沙箱未安装 `ffmpeg`/`ffprobe` 与 `swift`/`xcodebuild`，相关视频门禁与原生 iOS 编译测试由 GitHub Actions CI 验证。
