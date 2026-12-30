@@ -124,3 +124,14 @@
 
 - 实际改动 — 合并 `origin/main`（`cbf8df1`）并解决冲突：`src/lib/picsew.ts` 在 `createBrowserVideoFrameSource`、`extractFrames`、`stitchKeyframes`、`processTrajectory`、`stitchFrameSourceToMat` 与 `processVideo`（第 6 参 `onFailureReason`，第 7 参 `signal`）保留 `FrameSource` 流水线并透传 `AbortSignal`；`src/App.tsx` 与 `src/components/VideoUpload.tsx` 同时保留 `processingFailureReason`、`failureCode` 与 `onOpenFeedback`；`src/locales/en.json` 与 `src/locales/zh.json` 合并两侧错误文案；`src/lib/picsew-result.test.ts` 与 `e2e/web-ui.spec.ts` 同步 `processVideo` 第 7 参数签名。
 - 结果与证据 — `npm run check` 0 错误（7 条原有警告）；`npm run test:unit` 18 文件 109/109 通过；`node --test scripts/agent/check-improvement-log.test.mjs` 3/3 通过；`npx prettier --check` 全部通过；`PICSEW_VIDEO_E2E=1 npx playwright test e2e/web-ui.spec.ts e2e/analytics.spec.ts` 28/28 通过；`npm run build` 成功。剩余风险：Linux 沙箱未安装 `ffmpeg`/`ffprobe` 与 Xcode/Swift，无浏览器视频门禁与 iOS 单测将由 CI（`deploy.yml` 与 `ios-native-harness.yml`）验证。
+
+## 2026-12-29 · web-defer-opencv-01 · 改动前
+
+- 问题与原因 — `web-defer-opencv`。`src/App.tsx` 在组件挂载时的 `useEffect` 无条件动态导入 `./lib/opencv` 并等待 `getOpenCV()`，绕过了 `vite.config.ts` 中的 `opencv` 懒加载分块，导致每个访问者在首屏即下载并编译约 3.84 MB gzip（11.33 MB 原始）的 OpenCV.js。拟在 `src/App.tsx` 与 `src/components/VideoUpload.tsx` 引入 `"idle"` 引擎状态，改为在用户选择视频（文件选择、拖拽、粘贴或原生导入）时触发且去重加载 OpenCV，保留现有分块配置、UI 文案与拼接逻辑。不采用移除懒分块或迁移 Web Worker 的方案，以控制改动面并直接消除首屏传输与编译开销。详见 [设计文档](docs/features/web-defer-opencv-loading.md)。
+- 预期 — 首屏访问 `/` 不发出任何 `opencv` 模块或分块请求，生产构建首屏资源保持约 169 kB gzip；选择视频后并发加载 OpenCV 与视频元数据并仅触发一次加载；清除或替换视频不重复下载也不将已就绪状态重置为加载中；加载失败时展示刷新提示并可恢复。所有既有单元测试与冒烟 E2E 保持通过。
+- 环境 — 基线 `977a462`，Linux 沙箱 Node 20、Vitest、Playwright Chromium/WebKit 与 Vite 生产构建。计划验证类型检查、lint、单元测试、冒烟 E2E、生产构建包体积审计与日志校验。
+
+## 2026-12-29 · web-defer-opencv-01 · 评估后
+
+- 实际改动 — 基于 `977a462` 分支工作区。新增 `docs/features/web-defer-opencv-loading.md` 记录设计与验收标准。`src/App.tsx` 将 `engineStatus` 初始状态改为 `"idle"`，移除挂载期无条件导入 OpenCV 的 `useEffect`，新增去重加载函数 `ensureOpenCVLoaded` 并在 `handleVideoSelect` 选择非空文件时触发，失败时重置 Promise 引用以支持重试或刷新恢复。`src/components/VideoUpload.tsx` 扩展 `engineStatus` 类型支持 `"idle"`。`src/components/VideoUpload.test.tsx` 增加 `"idle"`、`"loading"` 与 `"failed"` 状态单测。`e2e/web-ui.spec.ts` 更新 OpenCV 加载失败恢复用例（先选择视频再断言刷新提示），并新增首屏零 OpenCV 请求及清除/替换不重复加载的回归用例。
+- 结果与证据 — `npm run check`（`eslint . && tsc --noEmit`）0 错误（7 条既有警告）；`npm run test:unit` 18 文件 89/89 通过；`npm run build` 成功，生产构建 `build/index.html` 仅引用核心资源（合计约 169.83 kB gzip），`opencv-C-dJGMTv.js`（11,327.95 kB raw / 3,837.21 kB gzip）保留为按需分块；在 `vite preview` 实测首屏 OpenCV 请求数为 0，选择 `clean.webm` 后加载 `opencv` 分块并完成端到端拼接，清除重选后不产生重复请求；Playwright Chromium 冒烟 E2E 42/42 通过（`v2 white` 首次出现一次 1397 vs 1400 偶发抖动，单独复跑通过）。沙箱预装 `webkit-2388` 与 `@playwright/test@1.51.0` 存在协议版本不匹配（`Emulation.setAuthCredentials`），未在本地跑通 `mobile-webkit` 及私有视频全量门禁，需由 CI 的 Chromium + WebKit 及本地全量视频门禁补足验证。
