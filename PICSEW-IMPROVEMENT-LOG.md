@@ -124,3 +124,14 @@
 
 - 实际改动 — 基于 `977a462`。新增设计文档 `docs/features/native-media-sequential-decode.md`。`apps/ios-native/Packages/PicsewMedia/Sources/PicsewMedia/PicsewMedia.swift` 将 `extractLowResolutionGrayFrames` 改为单遍顺序 `AVAssetReader` + `AVAssetReaderTrackOutput`（`32BGRA`）按 `frameIntervalSeconds` 采样并用归一化 `preferredTransform` CTM 直接缩放绘制灰度图；引入专用后台 `DispatchQueue` 与 `withTaskCancellationHandler` 取消标志桥接所有同步解码；新增 `PicsewFullResolutionCombinedKeyframeBatch` 与 `extractFullResolutionKeyframes` 单遍解码同时派生彩色和灰度帧，并保留旧公共方法委托至非阻塞实现。`apps/ios-native/Packages/PicsewAppCore/Sources/PicsewAppCore/PicsewAppCore.swift` 复用已加载元数据并调用合并关键帧接口，保持原阶段发射顺序。`apps/ios-native/Packages/PicsewMedia/Tests/PicsewMediaTests/PicsewMediaTests.swift` 新增合并关键帧单次解码、90° 旋转视频方向、任务取消及基线与优化提取耗时对比测试。`apps/ios-native/Packages/PicsewAppCore/Tests/PicsewAppCoreTests/PicsewAppCoreTests.swift` 新增管线关键帧单次解码断言测试。
 - 结果与证据 — 本地 Linux 沙盒通过 `node --test scripts/agent/check-improvement-log.test.mjs`、`npm run log:check -- --staged`、`node scripts/agent/check-ios-ledger.mjs` 和 `node --test scripts/agent/check-ios-ledger.test.mjs`。由于 Linux 沙盒缺少 Swift/Xcode/AVFoundation，`swift test`（`PicsewMedia`、`PicsewAlgorithm`、`PicsewAppCore`、`PicsewApp`）与 `xcodebuild` 模拟器构建未在本地执行，需通过 PR 的 `ios-native-harness.yml`（`macos-latest`）及真机实录复测验证最终吞吐与视觉一致性。
+
+## 2026-12-29 · ci-workflow-permissions-01 · 改动前
+
+- 问题与原因 — `ci-workflow-permissions`。`.github/workflows/deploy.yml` 与 `.github/workflows/ios-native-harness.yml` 均未声明 `permissions`，导致作业默认继承仓库级的 `GITHUB_TOKEN` 权限而非最小权限（CWE-250）。拟在两个工作流顶层显式声明 `permissions: { contents: read }`，避免后续新增作业意外继承写权限，同时不改变现有构建、测试、产物上传、SSH/SCP 部署及 iOS harness 流程。
+- 预期 — `.github/workflows/` 下全部工作流顶层仅授予 `contents: read`，不包含任何写权限；YAML 语法校验、`npm run log:check` 与 GitHub Actions 中的 `pull_request`/`push` 流水线均保持通过。
+- 环境 — 基线 `977a462`，本地沙箱静态 YAML/权限校验与 `scripts/agent/check-improvement-log.test.mjs`；运行时 `GITHUB_TOKEN` 权限生效需由 GitHub Actions CI 验证。
+
+## 2026-12-29 · ci-workflow-permissions-01 · 评估后
+
+- 实际改动 — 基于 `977a462`，为 `.github/workflows/deploy.yml` 和 `.github/workflows/ios-native-harness.yml` 在顶层 `on:` 与 `env:` 之间添加 `permissions:`（仅 `contents: read`），保留原有触发条件、步骤与部署逻辑不变。
+- 结果与证据 — Ruby `YAML.safe_load` 静态校验通过，确认 `.github/workflows/` 下两个文件顶层均为 `{"contents"=>"read"}` 且无作业级写权限；`node --test scripts/agent/check-improvement-log.test.mjs` 3/3 通过，`npm run log:check -- --staged` 与 `npm run log:check -- --base origin/main --head HEAD` 验证通过。沙箱无法本地执行 GitHub Actions 令牌签发与远端 SSH 部署，剩余验证依赖 PR 与主分支 CI 运行。
