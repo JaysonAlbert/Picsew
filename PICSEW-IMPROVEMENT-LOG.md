@@ -256,3 +256,25 @@
 
 - 实际改动 — 合并 `origin/main`（`5444d1c`，引入 `.github/workflows/deploy.yml` 与 `src/lib/deploy-workflow.test.ts` 的 Playwright 浏览器缓存配置及契约单测，以及 `vite.config.ts` 与 `tsconfig.json` 的过时别名与全局垫片清理），并在 `PICSEW-IMPROVEMENT-LOG.md` 中保留当前分支既有记录前缀后按序追加 `origin/main` 的 `ci-playwright-cache-01`、`ci-playwright-cache-02`、`build-config-cleanup-01` 记录及本次合并记录。
 - 结果与证据 — Ruby `YAML.safe_load` 校验 `.github/workflows/deploy.yml` 通过；`npm run check`（0 错误，7 条既有警告）、`npm run test:unit`（20 个测试文件 125/125 项通过，含 `src/lib/deploy-workflow.test.ts` 11/11）、`npm run build`、`PICSEW_VIDEO_E2E=1 npx playwright test e2e/web-ui.spec.ts --project=chrome-video`（18/18 通过，含静态截图端到端拼接）、`npm run ios:harness:check`、`node --test scripts/agent/check-improvement-log.test.mjs`（3/3）以及 `npm run log:check -- --staged` 与 `npm run log:check -- --base origin/main --head HEAD` 均通过。当前 Linux 沙箱未安装 `ffmpeg`/`ffprobe` 与 `swift`/`xcodebuild`，相关视频门禁与原生 iOS 编译测试由 GitHub Actions CI 验证。
+
+## 2026-12-30 · react-18-types-01 · 改动前
+
+- 问题与原因 — `react-18-types`。`package.json` 将 `react` 和 `react-dom` 固定在 `^18.3.1`（锁文件解析为 `18.3.1`），但 `@types/react` 与 `@types/react-dom` 声明为 `^19.0.0`（解析为 `19.2.2`），导致 TypeScript 按 React 19 类型而非实际 React 18.3 运行时校验代码。Web 端处于维护模式，不升级 React 19 运行时，拟将两个类型包对齐至 `^18.3.0` 并重新生成锁文件，仅在发现 React 19 类型假设时修正受影响的类型标注。
+- 预期 — `@types/react` 与 `@types/react-dom` 在 `package.json` 与 `package-lock.json` 中全部解析为 React 18.3 系列且无嵌套 React 19 类型包；`npm run typecheck`、`npm run lint`、`npm run check`、`npm run build` 与 `npm run test:unit` 全部通过；浏览器和原生 iOS 运行时行为保持不变。
+- 环境 — 基线 `977a462`，Linux 沙箱（Node v22.23.5 / npm 10.9.9），执行 `npm install`、锁文件核查、`npm run check`、`npm run build`、`npm run test:unit`、日志检查及 E2E 验证。
+
+## 2026-12-30 · react-18-types-01 · 评估后
+
+- 实际改动 — 基于 `977a462`。`package.json` 将 `devDependencies` 中的 `@types/react` 与 `@types/react-dom` 从 `^19.0.0` 调整为 `^18.3.0`，保持 `react` 与 `react-dom` 为 `^18.3.1`。`package-lock.json` 通过 `npm install` 重新生成，解析为 `@types/react@18.3.33` 与 `@types/react-dom@18.3.7` 且无嵌套 React 19 类型包。`src/` 下未发现 React 19 类型不兼容，未修改业务代码。
+- 结果与证据 — `npm ci` 成功；`npm run typecheck` 通过；`npm run lint` 与 `npm run check` 零错误（7 条既有 Playwright 规则警告）；`npm run build` 成功（含既有包体积提示）；`npm run test:unit` 18 个测试文件 86/86 通过；`node --test scripts/agent/check-improvement-log.test.mjs` 3/3 通过。受沙箱预装 Playwright 浏览器版本（chromium-1255）与项目 `@playwright/test@1.51.0` 预期（chromium_headless_shell-1161）不一致及缺少本地私有录屏样本限制，未能在此沙箱运行 `npm run test:e2e:smoke` 与 `npm run test:video:gate`；该变更仅涉及开发期类型依赖，不改变运行时行为，完整 E2E 与视频回归由 CI 及本地有完整样本的环境复核。
+
+## 2026-12-30 · static-screenshot-stitching-08 · 改动前
+
+- 问题与原因 — `static-screenshot-stitching`。PR #85 的基线分支 `origin/main` 新增合入 #78（`cb4b4dd`，将 `package.json` 与 `package-lock.json` 中的 `@types/react` 与 `@types/react-dom` 对齐至 React 18.3），导致与特性分支在 `PICSEW-IMPROVEMENT-LOG.md` 发生合并冲突。
+- 预期 — 合并 `origin/main`（`cb4b4dd`）并解决 `PICSEW-IMPROVEMENT-LOG.md` 冲突，同步安装对齐后的 React 18.3 类型依赖，确保本分支静态截图拼接代码在 `@types/react@18.3.33` / `@types/react-dom@18.3.7` 下通过 `npm run check`、`npm run test:unit`、`npm run build`、`npm run ios:harness:check` 及 `npm run log:check`。
+- 环境 — 基于 `befc408` 合并 `origin/main`（`cb4b4dd`），Linux 沙箱 Node 22 + `npm ci` + Vitest + TypeScript + ESLint；无头 FFmpeg 视频门禁、多浏览器 E2E 矩阵与原生 iOS Swift/Xcode 编译测试由 GitHub Actions CI 执行。
+
+## 2026-12-30 · static-screenshot-stitching-08 · 评估后
+
+- 实际改动 — 合并 `origin/main`（`cb4b4dd`，引入 `package.json` 与 `package-lock.json` 的 `@types/react` / `@types/react-dom` React 18.3 对齐改动），并在 `PICSEW-IMPROVEMENT-LOG.md` 中保留当前分支既有记录前缀后按序追加 `origin/main` 的 `react-18-types-01` 记录及本次合并记录；`src/` 下静态截图拼接代码未出现 React 18 类型不兼容。
+- 结果与证据 — `npm ci` 安装 `@types/react@18.3.33` 与 `@types/react-dom@18.3.7` 成功；`npm run check`（0 错误，7 条既有警告）、`npm run test:unit`（20 个测试文件 125/125 项通过）、`npm run build`、`npm run ios:harness:check`、`node --test scripts/agent/check-improvement-log.test.mjs`（3/3）以及 `npm run log:check -- --staged` 与 `npm run log:check -- --base origin/main --head HEAD` 均通过。当前 Linux 沙箱未安装 `ffmpeg`/`ffprobe` 与 `swift`/`xcodebuild`，相关视频门禁与原生 iOS 编译测试由 GitHub Actions CI 验证。
