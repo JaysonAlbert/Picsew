@@ -240,6 +240,7 @@ __marimo__/
 /playwright-report/
 /blob-report/
 /playwright/.cache/
+/.private-fixtures/
 /.derived-data/
 /apps/ios-native/maestro/artifacts/
 

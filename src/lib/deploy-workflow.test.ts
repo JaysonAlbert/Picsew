@@ -59,4 +59,17 @@ describe("Web deploy workflow atomic release contract", () => {
     );
     expect(workflow).toContain("needs: [verify-core, verify-browsers]");
   });
+
+  it("supports optional private video fixtures checkout with strict verification and cleanup", () => {
+    expect(workflow).toContain("PRIVATE_FIXTURES_DEPLOY_KEY");
+    expect(workflow).toContain("PRIVATE_FIXTURES_TOKEN");
+    expect(workflow).toContain("vars.PRIVATE_FIXTURES_REPO");
+    expect(workflow).toContain("picsew-private-fixtures");
+    expect(workflow).toContain("persist-credentials: false");
+    expect(workflow).toContain("PICSEW_REQUIRE_PRIVATE_VIDEOS");
+    expect(workflow).toContain(
+      "if: always() && steps.private-fixtures-config.outputs.auth_mode != 'none'",
+    );
+    expect(workflow).toContain("rm -rf .private-fixtures demo5.mp4");
+  });
 });
