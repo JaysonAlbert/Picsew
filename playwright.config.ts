@@ -8,6 +8,16 @@ const videoGate = process.env.PICSEW_VIDEO_GATE === "1";
 const port = videoGate ? 3002 : 3001;
 const baseURL = `http://127.0.0.1:${port}`;
 
+// Keep E2E tests deterministic and isolated from any production feedback
+// endpoint configured in the outer shell or CI workflow environment.
+const webServerEnv: Record<string, string> = Object.fromEntries(
+  Object.entries(process.env).filter(
+    (entry): entry is [string, string] => typeof entry[1] === "string",
+  ),
+);
+webServerEnv.VITE_FEEDBACK_ENDPOINT = "";
+webServerEnv.VITE_FEEDBACK_ANON_KEY = "";
+
 export default defineConfig({
   testDir: "./e2e",
   fullyParallel: false,
@@ -59,6 +69,7 @@ export default defineConfig({
       ],
   webServer: {
     command: `npm run dev -- --port ${port} --strictPort`,
+    env: webServerEnv,
     url: baseURL,
     reuseExistingServer: !process.env.CI && !videoGate,
     timeout: 120_000,

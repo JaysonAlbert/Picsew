@@ -245,3 +245,25 @@
 
 - 实际改动 — 合并 `origin/main` 并解决冲突：在 `src/lib/picsew.ts` 将 `AbortSignal` 接入 `createBrowserVideoFrameSource`、`stitchFrameSourceToMat`、`processFrameSource` 及 `processVideo`（置于 `onFailureReason` 之后）并在各解码与补帧循环检查取消；在 `src/App.tsx` 同时传入 `onFailureReason` 与 `controller.signal`，取消时一并清理 `processingFailureReason` 并在 `exportCanvasToImageUrl` 后拦截过期运行；更新 `src/lib/picsew-result.test.ts` 与 `e2e/web-ui.spec.ts` 的 `processVideo` 签名调用。
 - 结果与证据 — `npm run check` 0 错误（7 条既有警告）；`npm run test:unit` 18/18 文件、106/106 项通过；`npm run build` 成功；Playwright Chrome 取消与锁定导航端到端用例通过（1/1）；`node --test scripts/agent/check-improvement-log.test.mjs` 3/3 通过，`npm run log:check` 通过。
+
+## 2026-12-30 · feedback-validation-01 · 改动前
+
+- 问题与原因 — `feedback-validation`。Web 反馈表单在输入过短或格式非法时直接把原始 `ZodError` JSON 数组渲染到错误提示条；功能建议硬编码 `willingToTestBeta: true`；未上传视频或提交功能建议时仍显示空的诊断信息卡片；未配置 `VITE_FEEDBACK_ENDPOINT` 时展示面向开发者的后端接入文案；原生 iOS 的 `Send feedback` 链接指向空白 GitHub Issues 地址，丢弃用户已输入文本。拟在不新增后端服务的前提下改为 `safeParse` 结构化字段校验、内联本地化提示、显式测试同意勾选、按需展示诊断信息，并为 Web 和 iOS 增加预填 GitHub Issue 与复制回退。
+- 预期 — 短文本或非法邮箱在对应字段下方显示本地化纯文本错误与字数计数，不出现 `ZodError` 或 JSON；未上传视频时不展示空诊断块；功能建议默认 `willingToTestBeta: false` 且可手动勾选；未配置远程接口时展示面向用户的 GitHub 预填链接与复制按钮（长日志截断在 6000 字符内），同时保持 `VITE_FEEDBACK_ENDPOINT` 远程提交兼容；iOS 点击 `Send feedback` 携带用户输入到 GitHub `title` 与 `body` 参数并提供复制按钮。
+- 环境 — 基线 `977a462`，Linux 沙箱 Node 22 + Vitest + Playwright (Chrome) + Vite；iOS Swift 测试将在 macOS CI (`ios-native-harness.yml`) 执行。
+
+## 2026-12-30 · feedback-validation-01 · 评估后
+
+- 实际改动 — 基于 `977a462`，新增 `docs/features/feedback-validation-and-github-fallback.md` 记录设计。`src/lib/feedback.ts` 增加面向用户的校验文案与 `validateFeedbackSubmission` (`safeParse`)；`src/lib/feedback-client.ts` 抛出结构化 `FeedbackValidationError` 并新增 `buildGitHubFeedbackUrl`（长日志二分截断至 5800 字符以内，保留 `VITE_FEEDBACK_ENDPOINT` 兼容）。`src/locales/en.json` 和 `src/locales/zh.json` 补全双语内联校验、测试同意、GitHub 预填与复制文案并移除开发者本地队列提示。`src/components/FeedbackForm.tsx`、`src/components/FeedbackPage.tsx` 和 `src/styles/product.css` 实现并排 Stage/Severity、内联红字校验与字数统计、默认未勾选的测试版同意框、按需诊断摘要和本地回退操作。`apps/ios-native/PicsewApp/Features/Feedback/FeedbackFeature.swift` 新增 `FeedbackGitHubIssueBuilder`、字数引导与 `Copy feedback`。`src/lib/feedback-client.test.ts`、`e2e/picsew.spec.ts` 和 `apps/ios-native/PicsewApp/Tests/PicsewAppTests/PicsewAppTests.swift` 补充单测与端到端测试。
+- 结果与证据 — `npm run check`（ESLint + `tsc --noEmit`）0 错误（7 条既有测试文件警告）；`npm run test:unit` 18 文件 90/90 通过；Playwright Chrome 反馈与布局测试 4/4 通过并截图核对布局与内联校验样式；`npm run build` 成功；`node --test scripts/agent/check-improvement-log.test.mjs` 3/3 通过。剩余风险：Linux 沙箱缺少 Xcode/Swift 工具链，未在本地运行 `swift test` / `xcodebuild` 与全量视频回归门禁，将由 GitHub Actions 的 `ios-native-harness.yml` 与 `deploy.yml` 验证。
+
+## 2026-12-30 · feedback-validation-02 · 改动前
+
+- 问题与原因 — `feedback-validation`。PR #83 在 GitHub Actions `Test and Build` (`deploy.yml`) 中失败。`deploy.yml` 在 workflow 级 `env` 注入了 `VITE_FEEDBACK_ENDPOINT` 与 `VITE_FEEDBACK_ANON_KEY`，导致 `playwright.config.ts` 启动的 Vite dev server 继承了远程反馈接口；`e2e/picsew.spec.ts` 新增的本地队列与 GitHub 回退端到端测试在点击 Submit 后走远程 `fetch` 路径而非 `local_queue`，既导致断言失败，也会在 CI 中向生产反馈接口发送测试数据。拟在 `playwright.config.ts` 的 `webServer.env` 中显式清空 `VITE_FEEDBACK_ENDPOINT` 和 `VITE_FEEDBACK_ANON_KEY`，确保 E2E 测试环境确定且隔离，同时不影响 `npm run build` 打包时读取 CI 环境变量。
+- 预期 — 即使外层 shell 或 CI workflow 设置了 `VITE_FEEDBACK_ENDPOINT` 与 `VITE_FEEDBACK_ANON_KEY`，Playwright E2E 测试也能稳定命中 `local_queue` 与预填 GitHub 回退路径并通过全部测试，且 `npm run build` 行为不变。
+- 环境 — 基线 `b0b3108`，Linux 沙箱 Node 22 + Vitest + Playwright (Chrome) + Vite，显式注入 `VITE_FEEDBACK_ENDPOINT` 复现失败与验证修复。
+
+## 2026-12-30 · feedback-validation-02 · 评估后
+
+- 实际改动 — 基于 `b0b3108`，在 `playwright.config.ts` 构造 `webServerEnv` 并显式将 `VITE_FEEDBACK_ENDPOINT` 与 `VITE_FEEDBACK_ANON_KEY` 置空后传入 `webServer.env`，避免 Playwright 启动的 Vite dev server 继承 CI workflow 中的生产反馈接口。
+- 结果与证据 — 修复前在注入 `VITE_FEEDBACK_ENDPOINT=https://example.invalid/feedback` 时，`e2e/picsew.spec.ts` 反馈用例 2/2 失败（超时等待 `role="status"`）；修复后在相同环境变量注入下复测 `e2e/picsew.spec.ts` 反馈用例 6/6 通过（桌面与移动端），且 `npm run check`、`npm run test:unit`、`npm run build` 与 `npm run log:check` 均通过。剩余风险：本地沙箱未安装与 Playwright 1.51.0 协议匹配的 WebKit 二进制，WebKit 项目将在 GitHub Actions `deploy.yml` 中运行验证。

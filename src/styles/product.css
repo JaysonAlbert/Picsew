@@ -1276,22 +1276,127 @@ body {
   color: var(--m3-on-error-container);
 }
 
+.product-feedback-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.product-feedback-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.product-feedback-row-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 479px) {
+  .product-feedback-row-2 {
+    grid-template-columns: 1fr;
+  }
+}
+
+[data-testid="feedback-page"] .product-feedback-input--error,
+.product-feedback-input--error {
+  border-color: var(--m3-error, #dc2626);
+}
+
+.product-feedback-field-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.product-shell [role="alert"].product-feedback-field-error,
+.product-feedback-field-error {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  color: var(--m3-error, #dc2626);
+}
+
+.product-feedback-field-hint {
+  font-size: 0.75rem;
+  line-height: 1.4;
+  color: var(--product-muted);
+}
+
+.product-feedback-counter {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  color: var(--product-muted);
+}
+
+.product-feedback-consent {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding-top: 2px;
+}
+
+.product-feedback-consent-checkbox {
+  width: 1rem;
+  height: 1rem;
+  margin-top: 0.125rem;
+  flex-shrink: 0;
+  accent-color: var(--product-accent, currentColor);
+  cursor: pointer;
+}
+
+.product-feedback-consent-label {
+  cursor: pointer;
+  font-size: 0.875rem;
+  line-height: 1.4;
+  font-weight: 400;
+  color: var(--product-ink);
+}
+
 .product-feedback-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   padding-top: 8px;
 }
 
+.product-feedback-actions-primary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 .product-feedback-submit {
-  flex: 1 1 10rem;
+  flex: 0 0 auto;
   width: auto;
+  min-width: 7.5rem;
+}
+
+.product-feedback-github {
+  flex: 0 0 auto;
+  width: auto;
+  border-radius: 9999px;
+  min-height: var(--product-touch-target);
+  padding-inline: 16px;
 }
 
 .product-feedback-cancel {
   flex: 0 1 auto;
   width: auto;
-  min-width: 7.5rem;
+  min-width: 4.5rem;
+  border: 0;
+  background: transparent;
 }
 
 /* Content-first Preview with M3 Floating Docked Toolbar */
