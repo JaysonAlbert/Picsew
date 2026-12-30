@@ -287,17 +287,27 @@ private enum PicsewAutomationLocalStore {
         }
     }
 
-    static func prepareShareFile(for stitchedImage: PicsewStitchedImage) throws -> URL {
+    static func prepareShareFiles(
+        for stitchedImage: PicsewStitchedImage,
+        options: PicsewExportOptions = .default
+    ) throws -> [URL] {
         let exportDirectory = try ensureDirectory(named: "AutomationSharedExports")
-        let exportURL = exportDirectory.appendingPathComponent("picsew-automation-share.png")
-        let pngData = try stitchedImage.pngData()
+        let artifacts = try stitchedImage.exportArtifacts(
+            options: options,
+            filePrefix: "picsew-automation-share"
+        )
 
-        if FileManager.default.fileExists(atPath: exportURL.path()) {
-            try? FileManager.default.removeItem(at: exportURL)
+        var urls: [URL] = []
+        urls.reserveCapacity(artifacts.count)
+        for artifact in artifacts {
+            let exportURL = exportDirectory.appendingPathComponent(artifact.fileName)
+            if FileManager.default.fileExists(atPath: exportURL.path()) {
+                try? FileManager.default.removeItem(at: exportURL)
+            }
+            try artifact.data.write(to: exportURL, options: .atomic)
+            urls.append(exportURL)
         }
-
-        try pngData.write(to: exportURL, options: .atomic)
-        return exportURL
+        return urls
     }
 
     private static func ensureDirectory(named component: String) throws -> URL {
@@ -352,21 +362,27 @@ private enum PicsewAutomationSystemClient {
 
                 return PicsewAutomationFixtures.importedVideoURL
             },
-            saveStitchedImageToPhotos: { _ in
+            saveStitchedImageToPhotos: { _, options in
                 guard exportBehavior == .success else {
                     throw PicsewAutomationSystemClientError.exportFailed(
                         "Automation save failed."
                     )
                 }
+                if options.format == .pdf {
+                    throw PicsewImageExportError.unsupportedPhotoFormat
+                }
             },
-            prepareShareFile: { stitchedImage in
+            prepareShareFiles: { stitchedImage, options in
                 guard exportBehavior == .success else {
                     throw PicsewAutomationSystemClientError.exportFailed(
                         "Automation share export failed."
                     )
                 }
 
-                return try PicsewAutomationLocalStore.prepareShareFile(for: stitchedImage)
+                return try PicsewAutomationLocalStore.prepareShareFiles(
+                    for: stitchedImage,
+                    options: options
+                )
             }
         )
     }

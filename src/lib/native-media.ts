@@ -206,6 +206,104 @@ export const saveImageToPhotos = async (
   });
 };
 
+export type ShareableExportFile = {
+  fileName: string;
+  mimeType: string;
+  blob: Blob;
+};
+
+type MultiFileShareOptions = {
+  title: string;
+  text: string;
+  fallbackZip?: {
+    fileName: string;
+    blob: Blob;
+  };
+};
+
+const blobToBase64 = async (blob: Blob): Promise<string> => {
+  const buffer = await blob.arrayBuffer();
+  const bytes = new Uint8Array(buffer);
+  const chunkSize = 0x8000;
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
+    binary += String.fromCharCode(...slice);
+  }
+  return btoa(binary);
+};
+
+export const shareExportFiles = async (
+  files: ShareableExportFile[],
+  options: MultiFileShareOptions,
+) => {
+  if (files.length === 0) {
+    throw new Error("No files available to share.");
+  }
+
+  if (canUseNativeShare()) {
+    const timestamp = Date.now();
+    const uris: string[] = [];
+    for (const file of files) {
+      const path = `picsew/${timestamp}-${file.fileName}`;
+      const base64 = await blobToBase64(file.blob);
+      await Filesystem.writeFile({
+        path,
+        directory: Directory.Temporary,
+        data: base64,
+        recursive: true,
+      });
+      const uri = await Filesystem.getUri({
+        path,
+        directory: Directory.Temporary,
+      });
+      uris.push(uri.uri);
+    }
+
+    await Share.share({
+      title: options.title,
+      text: options.text,
+      files: uris,
+    });
+    return;
+  }
+
+  if (!navigator.share) {
+    throw new Error("Sharing is not supported in this browser.");
+  }
+
+  const webFiles = files.map(
+    (file) => new File([file.blob], file.fileName, { type: file.mimeType }),
+  );
+
+  if (navigator.canShare?.({ files: webFiles })) {
+    await navigator.share({
+      files: webFiles,
+      title: options.title,
+      text: options.text,
+    });
+    return;
+  }
+
+  if (webFiles.length > 1 && options.fallbackZip) {
+    const zipFile = new File(
+      [options.fallbackZip.blob],
+      options.fallbackZip.fileName,
+      { type: "application/zip" },
+    );
+    if (navigator.canShare?.({ files: [zipFile] })) {
+      await navigator.share({
+        files: [zipFile],
+        title: options.title,
+        text: options.text,
+      });
+      return;
+    }
+  }
+
+  throw new Error("File sharing is not supported in this browser.");
+};
+
 export const shareGeneratedImage = async (
   imageDataUrl: string,
   options: NativeShareOptions,
@@ -230,7 +328,7 @@ export const shareGeneratedImage = async (
   const response = await fetch(imageDataUrl);
   const blob = await response.blob();
   const file = new File([blob], options.fileName ?? DEFAULT_IMAGE_FILE_NAME, {
-    type: "image/png",
+    type: blob.type || "image/png",
   });
 
   if (navigator.canShare?.({ files: [file] })) {

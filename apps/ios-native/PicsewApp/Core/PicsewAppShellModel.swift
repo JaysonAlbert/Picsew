@@ -33,11 +33,18 @@ public final class PicsewAppShellModel {
     public var failureGuidance: String?
     public var statusMessage: String?
     public var exportMessage: String?
-    public var shareURL: URL?
+    public var shareURLs: [URL]
+    public var customShareURLs: [URL]
+    public var exportOptions: PicsewExportOptions
     public var isRunning: Bool
     public var isCancelling: Bool
     public var isPreparingShare: Bool
+    public var isPreparingCustomShare: Bool
     public var isSavingResult: Bool
+
+    public var shareURL: URL? {
+        shareURLs.first
+    }
 
     private let pipeline: any PicsewAppPipelineRunning
     private let systemClient: PicsewSystemClient
@@ -70,10 +77,13 @@ public final class PicsewAppShellModel {
         self.failureGuidance = nil
         self.statusMessage = nil
         self.exportMessage = nil
-        self.shareURL = nil
+        self.shareURLs = []
+        self.customShareURLs = []
+        self.exportOptions = .default
         self.isRunning = false
         self.isCancelling = false
         self.isPreparingShare = false
+        self.isPreparingCustomShare = false
         self.isSavingResult = false
         self.processingTask = nil
         self.activeRunID = nil
@@ -137,7 +147,8 @@ public final class PicsewAppShellModel {
         failureGuidance = nil
         statusMessage = nil
         exportMessage = nil
-        shareURL = nil
+        shareURLs = []
+        customShareURLs = []
         result = nil
         route = .upload
     }
@@ -151,7 +162,8 @@ public final class PicsewAppShellModel {
         failureGuidance = nil
         statusMessage = nil
         exportMessage = nil
-        shareURL = nil
+        shareURLs = []
+        customShareURLs = []
         result = nil
         route = .upload
         refreshImageValidationError(truncated: urls.count > Self.maxStaticImageCount)
@@ -170,7 +182,8 @@ public final class PicsewAppShellModel {
         failureGuidance = nil
         statusMessage = nil
         exportMessage = nil
-        shareURL = nil
+        shareURLs = []
+        customShareURLs = []
         result = nil
         route = .upload
         refreshImageValidationError(truncated: urls.count > accepted.count)
@@ -215,10 +228,13 @@ public final class PicsewAppShellModel {
         failureGuidance = nil
         statusMessage = nil
         exportMessage = nil
-        shareURL = nil
+        shareURLs = []
+        customShareURLs = []
+        exportOptions = .default
         isRunning = false
         isCancelling = false
         isPreparingShare = false
+        isPreparingCustomShare = false
         isSavingResult = false
         route = .upload
     }
@@ -312,7 +328,8 @@ public final class PicsewAppShellModel {
         failureGuidance = nil
         statusMessage = nil
         exportMessage = nil
-        shareURL = nil
+        shareURLs = []
+        customShareURLs = []
         result = nil
         progress = nil
         progressHistory = []
@@ -413,7 +430,7 @@ public final class PicsewAppShellModel {
     }
 
     public func prepareShareIfNeeded() async {
-        guard !isPreparingShare, shareURL == nil, let stitchedImage = result?.stitchedImage else {
+        guard !isPreparingShare, shareURLs.isEmpty, let stitchedImage = result?.stitchedImage else {
             return
         }
 
@@ -421,25 +438,53 @@ public final class PicsewAppShellModel {
         defer { isPreparingShare = false }
 
         do {
-            shareURL = try await systemClient.prepareShareFile(stitchedImage)
+            shareURLs = try await systemClient.prepareShareFiles(stitchedImage, .default)
+        } catch {
+            exportMessage = error.localizedDescription
+        }
+    }
+
+    public func prepareCustomShare(options: PicsewExportOptions) async {
+        guard let stitchedImage = result?.stitchedImage else {
+            return
+        }
+
+        isPreparingCustomShare = true
+        customShareURLs = []
+        defer { isPreparingCustomShare = false }
+
+        do {
+            customShareURLs = try await systemClient.prepareShareFiles(stitchedImage, options)
         } catch {
             exportMessage = error.localizedDescription
         }
     }
 
     public func saveResultToPhotos() async {
+        await saveExportToPhotos(options: .default)
+    }
+
+    @discardableResult
+    public func saveExportToPhotos(options: PicsewExportOptions) async -> Bool {
         guard !isSavingResult, let stitchedImage = result?.stitchedImage else {
-            return
+            return false
         }
 
         isSavingResult = true
         defer { isSavingResult = false }
 
         do {
-            try await systemClient.saveStitchedImageToPhotos(stitchedImage)
-            exportMessage = "Saved to Photos."
+            try await systemClient.saveStitchedImageToPhotos(stitchedImage, options)
+            if case .slices(let ratio) = options.imageLayout, options.format != .pdf {
+                let count = stitchedImage.sliceRanges(for: ratio).count
+                exportMessage = count > 1 ? "Saved \(count) slices to Photos." : "Saved to Photos."
+            } else {
+                exportMessage = "Saved to Photos."
+            }
+            return true
         } catch {
             exportMessage = error.localizedDescription
+            return false
         }
     }
 }

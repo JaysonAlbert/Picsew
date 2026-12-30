@@ -1,6 +1,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ExportOptionsSheet } from "./ExportOptionsSheet";
 import { PreviewView } from "./PreviewView";
+import { DEFAULT_EXPORT_OPTIONS } from "../lib/export-engine";
 
 const supportsImageSharingMock = vi.fn();
 
@@ -55,6 +57,68 @@ describe("PreviewView", () => {
     );
 
     expect(markup).toContain("preview.actions.download");
+    expect(markup).toContain('data-testid="preview-export-options-btn"');
     expect(markup).not.toContain("preview.actions.share");
+  });
+
+  it("renders JPG quality slider and slice ratio chips in ExportOptionsSheet", () => {
+    const markup = renderToStaticMarkup(
+      <ExportOptionsSheet
+        open
+        onClose={() => undefined}
+        options={{
+          ...DEFAULT_EXPORT_OPTIONS,
+          format: "jpg",
+          jpgQuality: 85,
+          imageLayout: "slices",
+          sliceAspectRatio: "4:5",
+        }}
+        onChange={() => undefined}
+        imageWidth={720}
+        imageHeight={3600}
+        canShare
+        isExporting={false}
+        errorMessage={null}
+        onDownload={() => undefined}
+        onShare={() => undefined}
+      />,
+    );
+
+    expect(markup).toContain('data-testid="export-options-sheet"');
+    expect(markup).toContain('data-testid="export-quality-section"');
+    expect(markup).toContain('data-testid="export-slice-options"');
+    expect(markup).toContain("9:16");
+    expect(markup).toContain("4:5");
+    expect(markup).toContain("1:1");
+    expect(markup).toContain('data-testid="export-sheet-save"');
+    expect(markup).toContain('data-testid="export-sheet-share"');
+  });
+
+  it("renders PDF single-page and paginated A4 options without JPG quality slider", () => {
+    const markup = renderToStaticMarkup(
+      <ExportOptionsSheet
+        open
+        onClose={() => undefined}
+        options={{
+          ...DEFAULT_EXPORT_OPTIONS,
+          format: "pdf",
+          pdfLayout: "paginated-a4",
+        }}
+        onChange={() => undefined}
+        imageWidth={720}
+        imageHeight={3600}
+        canShare={false}
+        isExporting={false}
+        errorMessage={null}
+        onDownload={() => undefined}
+        onShare={() => undefined}
+      />,
+    );
+
+    expect(markup).not.toContain('data-testid="export-quality-section"');
+    expect(markup).toContain('data-testid="export-pdf-single-page"');
+    expect(markup).toContain('data-testid="export-pdf-paginated-a4"');
+    expect(markup).toContain('data-testid="export-pdf-page-count"');
+    expect(markup).not.toContain('data-testid="export-sheet-share"');
   });
 });

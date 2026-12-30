@@ -478,6 +478,105 @@ func emptyUploadAutomationCompatibility() throws {
     }
 }
 
+@Test("native exporter encodes valid JPEG data across quality levels")
+func nativeExporterEncodesJPEGWithQuality() throws {
+    let image = makeGradientStitchedImage(width: 120, height: 320)
+    let lowData = try image.jpegData(quality: 60)
+    let highData = try image.jpegData(quality: 95)
+
+    // JPEG SOI (FF D8) and EOI (FF D9)
+    #expect(Array(lowData.prefix(2)) == [0xFF, 0xD8])
+    #expect(Array(lowData.suffix(2)) == [0xFF, 0xD9])
+    #expect(Array(highData.prefix(2)) == [0xFF, 0xD8])
+    #expect(Array(highData.suffix(2)) == [0xFF, 0xD9])
+    #expect(highData.count >= lowData.count)
+    #expect(image.estimatedJPGByteCount(quality: 95) > image.estimatedJPGByteCount(quality: 60))
+}
+
+@Test("native exporter generates valid PDF header and pages for single-page and paginated A4")
+func nativeExporterGeneratesPDFDocument() throws {
+    let image = makeGradientStitchedImage(width: 120, height: 600)
+
+    let singlePDF = try image.pdfData(layout: .singlePage)
+    let singleHeader = String(decoding: singlePDF.prefix(5), as: UTF8.self)
+    #expect(singleHeader == "%PDF-")
+    #expect(image.pdfPageLayouts(for: .singlePage).count == 1)
+
+    let a4Layouts = image.pdfPageLayouts(for: .paginatedA4)
+    #expect(a4Layouts.count > 1)
+    #expect(a4Layouts.reduce(0) { $0 + $1.sourceHeight } == 600)
+
+    let paginatedPDF = try image.pdfData(layout: .paginatedA4)
+    let paginatedHeader = String(decoding: paginatedPDF.prefix(5), as: UTF8.self)
+    #expect(paginatedHeader == "%PDF-")
+    #expect(paginatedPDF.count > 100)
+}
+
+@Test("native exporter calculates contiguous slice boundaries and exports sliced artifacts")
+func nativeExporterCalculatesAndExportsSlices() throws {
+    let image = makeGradientStitchedImage(width: 120, height: 600)
+
+    // 120x600 at 4:5 -> sliceHeight = 150 -> 4 slices
+    let ranges = image.sliceRanges(for: .fourByFive)
+    #expect(ranges.count == 4)
+    #expect(ranges.first?.y == 0)
+    #expect(ranges.reduce(0) { $0 + $1.height } == 600)
+
+    let options = PicsewExportOptions(
+        format: .jpg,
+        jpgQuality: 85,
+        imageLayout: .slices(.fourByFive)
+    )
+    let artifacts = try image.exportArtifacts(options: options, filePrefix: "picsew-test")
+    #expect(artifacts.count == 4)
+    #expect(artifacts[0].fileName == "picsew-test-01.jpg")
+    #expect(artifacts[3].fileName == "picsew-test-04.jpg")
+    for artifact in artifacts {
+        #expect(Array(artifact.data.prefix(2)) == [0xFF, 0xD8])
+    }
+}
+
+@Test("shell model prepares multi-file share URLs and saves sliced exports")
+@MainActor
+func shellModelSupportsCustomExportOptions() async throws {
+    let model = PicsewAppShellModel.automationModel(for: .preview)
+    let sliceOptions = PicsewExportOptions(
+        format: .jpg,
+        jpgQuality: 80,
+        imageLayout: .slices(.fourByFive)
+    )
+
+    await model.prepareCustomShare(options: sliceOptions)
+    #expect(model.customShareURLs.count > 1)
+    #expect(model.customShareURLs.allSatisfy { $0.pathExtension == "jpg" })
+
+    let saved = await model.saveExportToPhotos(options: sliceOptions)
+    #expect(saved == true)
+    #expect(model.exportMessage?.contains("slices to Photos") == true)
+}
+
+private func makeGradientStitchedImage(width: Int, height: Int) -> PicsewStitchedImage {
+    var pixels = Data(count: width * height * 4)
+    pixels.withUnsafeMutableBytes { rawBuffer in
+        guard let base = rawBuffer.bindMemory(to: UInt8.self).baseAddress else { return }
+        for y in 0..<height {
+            for x in 0..<width {
+                let offset = (y * width + x) * 4
+                base[offset] = UInt8((x * 255) / max(1, width - 1))
+                base[offset + 1] = UInt8((y * 255) / max(1, height - 1))
+                base[offset + 2] = UInt8(((x + y) * 127) / max(1, width + height))
+                base[offset + 3] = 255
+            }
+        }
+    }
+    return PicsewStitchedImage(
+        width: width,
+        height: height,
+        bytesPerRow: width * 4,
+        pixels: pixels
+    )
+}
+
 @Test("cancelling processing stops the active task, suppresses stale callbacks, and returns to upload without errors")
 @MainActor
 func cancelProcessingReturnsToUploadAndSuppressesStaleCallbacks() async throws {

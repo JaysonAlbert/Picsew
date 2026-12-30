@@ -4,8 +4,20 @@ import PicsewAlgorithm
 public struct PicsewSystemClient: Sendable {
     public var importVideoFile: @Sendable (URL) async throws -> URL
     public var importImageFiles: @Sendable ([URL]) async throws -> [URL]
-    public var saveStitchedImageToPhotos: @Sendable (PicsewStitchedImage) async throws -> Void
-    public var prepareShareFile: @Sendable (PicsewStitchedImage) async throws -> URL
+    public var saveStitchedImageToPhotos: @Sendable (PicsewStitchedImage, PicsewExportOptions) async throws -> Void
+    public var prepareShareFiles: @Sendable (PicsewStitchedImage, PicsewExportOptions) async throws -> [URL]
+
+    public init(
+        importVideoFile: @escaping @Sendable (URL) async throws -> URL,
+        importImageFiles: (@Sendable ([URL]) async throws -> [URL])? = nil,
+        saveStitchedImageToPhotos: @escaping @Sendable (PicsewStitchedImage, PicsewExportOptions) async throws -> Void,
+        prepareShareFiles: @escaping @Sendable (PicsewStitchedImage, PicsewExportOptions) async throws -> [URL]
+    ) {
+        self.importVideoFile = importVideoFile
+        self.importImageFiles = importImageFiles ?? { urls in urls }
+        self.saveStitchedImageToPhotos = saveStitchedImageToPhotos
+        self.prepareShareFiles = prepareShareFiles
+    }
 
     public init(
         importVideoFile: @escaping @Sendable (URL) async throws -> URL,
@@ -15,8 +27,12 @@ public struct PicsewSystemClient: Sendable {
     ) {
         self.importVideoFile = importVideoFile
         self.importImageFiles = importImageFiles ?? { urls in urls }
-        self.saveStitchedImageToPhotos = saveStitchedImageToPhotos
-        self.prepareShareFile = prepareShareFile
+        self.saveStitchedImageToPhotos = { image, _ in
+            try await saveStitchedImageToPhotos(image)
+        }
+        self.prepareShareFiles = { image, _ in
+            [try await prepareShareFile(image)]
+        }
     }
 
     public static let unavailable = PicsewSystemClient(
@@ -26,10 +42,10 @@ public struct PicsewSystemClient: Sendable {
         importImageFiles: { _ in
             throw PicsewSystemClientError.unavailable("Image import is unavailable in this build.")
         },
-        saveStitchedImageToPhotos: { _ in
+        saveStitchedImageToPhotos: { _, _ in
             throw PicsewSystemClientError.unavailable("Saving to Photos is unavailable in this build.")
         },
-        prepareShareFile: { _ in
+        prepareShareFiles: { _, _ in
             throw PicsewSystemClientError.unavailable("Sharing is unavailable in this build.")
         }
     )

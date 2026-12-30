@@ -322,6 +322,8 @@
     "actions": {
       "download": "保存图片",
       "save": "保存到相册",
+      "exportOptions": "导出选项",
+      "exportOptionsShort": "导出",
       "copy": "复制",
       "copied": "已复制",
       "share": "分享",
@@ -329,6 +331,41 @@
       "new": "新建",
       "zoomIn": "放大到 2×",
       "zoomOut": "适应宽度"
+    },
+    "export": {
+      "title": "导出选项",
+      "close": "关闭导出选项",
+      "formatLabel": "格式",
+      "formats": {
+        "png": "PNG",
+        "jpg": "JPG",
+        "pdf": "PDF"
+      },
+      "helpers": {
+        "png": "无损清晰，适合文字与界面截图",
+        "jpg": "更小体积，适合聊天应用发送",
+        "pdf": "文档格式，适合归档与转发"
+      },
+      "qualityLabel": "画质",
+      "estimatedSize": "{{quality}}% · 约 {{size}}",
+      "layoutLabel": "排版",
+      "layout": {
+        "single": "单张长图",
+        "slices": "自动切分",
+        "singlePage": "单页长文档",
+        "paginatedA4": "A4 分页"
+      },
+      "sliceCount_one": "{{count}} 张切片",
+      "sliceCount_other": "{{count}} 张切片",
+      "pageCount_one": "A4 · {{count}} 页",
+      "pageCount_other": "A4 · {{count}} 页",
+      "saveImage": "保存 {{format}}",
+      "saveSlices_one": "保存 {{count}} 张切片",
+      "saveSlices_other": "保存 {{count}} 张切片",
+      "exporting": "正在导出…",
+      "downloadStarted": "已保存 {{fileName}}。",
+      "downloadSlicesStarted": "已打包保存 {{count}} 张切片（ZIP）。",
+      "failed": "导出失败，请重试。"
     },
     "copy": {
       "success": "长截图已复制到剪贴板。",

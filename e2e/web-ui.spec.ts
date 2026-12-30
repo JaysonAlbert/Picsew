@@ -915,6 +915,81 @@ test("static screenshots: select, reorder, recover from width mismatch, and stit
   });
 });
 
+test("unified export sheet exports JPG slices ZIP and paginated A4 PDF", async ({
+  page,
+}, testInfo) => {
+  await prepareJourney(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  await selectRecording(page);
+  await page
+    .getByRole("button", { name: "Create screenshot", exact: true })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Your screenshot" }),
+  ).toBeVisible();
+
+  // Open Export options sheet
+  await page.getByTestId("preview-export-options-btn").click();
+  const sheet = page.getByTestId("export-options-sheet");
+  await expect(sheet).toBeVisible();
+
+  // Switch to JPG and verify quality slider (60-95%) with estimated size
+  await page.getByTestId("export-format-jpg").click();
+  await expect(page.getByTestId("export-quality-section")).toBeVisible();
+  await expect(page.getByTestId("export-quality-value")).toContainText("85%");
+
+  // Switch to Split into slices and verify ratio chips and live slice count
+  await page.getByTestId("export-layout-slices").click();
+  await expect(page.getByTestId("export-slice-options")).toBeVisible();
+  // 720x3600 at 9:16 = 3 slices, at 4:5 = 4 slices
+  await expect(page.getByTestId("export-slice-count")).toContainText(
+    "3 slices",
+  );
+  await page.getByTestId("export-ratio-4:5").click();
+  await expect(page.getByTestId("export-slice-count")).toContainText(
+    "4 slices",
+  );
+  await expect(page.getByTestId("export-sheet-save")).toContainText(
+    "Save 4 slices",
+  );
+
+  await page.screenshot({
+    path: testInfo.outputPath("export-sheet-jpg-slices.png"),
+  });
+
+  // Download sliced ZIP archive and validate ZIP magic bytes
+  const zipDownloadPromise = page.waitForEvent("download");
+  await page.getByTestId("export-sheet-save").click();
+  const zipDownload = await zipDownloadPromise;
+  expect(zipDownload.suggestedFilename()).toBe("long-screenshot-slices.zip");
+  const zipBytes = await readFile((await zipDownload.path())!);
+  expect(zipBytes.subarray(0, 4)).toEqual(
+    Buffer.from([0x50, 0x4b, 0x03, 0x04]),
+  );
+
+  // Reopen sheet, switch to PDF Paginated A4, and verify PDF magic header
+  await page.getByTestId("preview-export-options-btn").click();
+  await expect(sheet).toBeVisible();
+  await page.getByTestId("export-format-pdf").click();
+  await expect(page.getByTestId("export-quality-section")).toHaveCount(0);
+  await page.getByTestId("export-pdf-paginated-a4").click();
+  await expect(page.getByTestId("export-pdf-page-count")).toContainText("A4");
+
+  await page.screenshot({
+    path: testInfo.outputPath("export-sheet-pdf.png"),
+  });
+
+  const pdfDownloadPromise = page.waitForEvent("download");
+  await page.getByTestId("export-sheet-save").click();
+  const pdfDownload = await pdfDownloadPromise;
+  expect(pdfDownload.suggestedFilename()).toBe("long-screenshot.pdf");
+  const pdfBytes = await readFile((await pdfDownload.path())!);
+  const pdfText = pdfBytes.toString("latin1");
+  expect(pdfText.startsWith("%PDF-1.4")).toBe(true);
+  expect(pdfText).toContain("/Type /Page");
+});
+
 test("typed stitching failure shows inline recovery banner, opens feedback with logs, and clears on reset", async ({
   page,
 }, testInfo) => {
