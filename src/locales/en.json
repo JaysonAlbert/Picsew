@@ -165,7 +165,15 @@
     "errors": {
       "recording": "Choose another recording your browser can play.",
       "engine": "Couldn’t load the screenshot engine. Reload the page, then choose your recording again.",
-      "generation": "Couldn’t create a screenshot. Try again or choose another recording."
+      "generation": "Couldn’t create a screenshot. Try again or choose another recording.",
+      "reasons": {
+        "no_scrolling_area": "No clear scrolling content was found. Record while scrolling smoothly through the page.",
+        "unverified_overlap": "Scrolling moved too quickly or jumped without overlap. Try scrolling more slowly and record again.",
+        "ambiguous_periodic_content": "Repeating content couldn’t be aligned safely. Include more unique context or split into shorter clips.",
+        "conflicting_trajectory": "Movement across frames was inconsistent. Record a steady scroll in one direction.",
+        "seam_verification_failed": "A seam couldn’t be verified at full resolution. Try scrolling more slowly and record again.",
+        "output_too_large": "This screenshot exceeds browser size limits. Split the recording into shorter clips."
+      }
     },
     "loadingResources": "Preparing…",
     "instructions": {

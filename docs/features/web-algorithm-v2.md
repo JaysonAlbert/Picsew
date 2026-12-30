@@ -26,3 +26,30 @@ Count media seeks on a known trajectory and compare rendered outputs against the
 ## Shared overlay cost
 
 Profiling two short scrolls showed that the stationary-control scan spent around two seconds repeatedly accessing OpenCV Mat data inside pixel loops. Cache one typed-array view per sampled frame for the synchronous scan in both versions. There are no OpenCV allocations, awaits or Mat releases inside the scan. Never keep the views across calls or memory growth. Check acquisition counts and detected regions, then repeat both benchmark orders and compare each output to its pre-optimization PNG.
+
+## Active-Column Resilient Pose-Graph (V2 hardening)
+
+Multi-strip vertical normalized cross-correlation with pose-graph trajectory verification and single-pass bounded seam assembly remains the right core paradigm for 1D scrolling screenshots: it preserves sub-pixel-accurate row positions, rejects ambiguous periodic layouts rather than guessing, and avoids the drift, descriptor sparsity, and cost of generic 2D keypoints/optical flow or phase-correlation FFTs. However, review of `827bdc2` surfaced structural fragilities that block promotion:
+
+1. **Horizontal projection & static sidebars**: A 24-column full-width signature merges fine glyphs and lets static desktop sidebars inject competing zero-displacement peaks. Upgrade `SUMMARY_COLS` to `64` and derive the active horizontal column span from `motionWindow`'s motion mask (bridging up to 2-bin text gutters while separating wider static sidebars). When a genuine static sidebar is detected (`< 85%` active width), restrict V2's seam template columns to that active band while still copying full-width output pixels.
+2. **Main-lobe secondary-peak suppression**: A fixed `±5` row exclusion window penalizes large-font or high-DPI content whose autocorrelation peak spans more than 5 rows. Walk outward along the monotonically descending main lobe (up to `45%` of strip height, minimum `round(stripHeight * 0.08)` clamped to `[5, 20]`) before finding the runner-up peak; treat unlocalized single-lobe flat responses as ambiguous.
+3. **Resilient trajectory linking**:
+   - Trim leading system overlays (e.g. Control Center dismissal) symmetrically with trailing overlays when the chrome outside the body changes (`outsideChange > 0.2`) and the subsequent frames connect cleanly.
+   - Bridge 1–4 mid-recording transient occluded/glitch frames (notifications, Dynamic Island, decoder hiccups) when a direct link across the disruption keeps `>= 35%` overlap (`|delta| <= 0.65 * height`), `votes >= 3`, and connects into the next frame.
+   - Bound adaptive bisection by minimum interval (`dt <= 1/60s`, `depth <= 5`) and budget instead of a fixed `depth >= 3` cap so long recordings with fast flicks can still recover.
+4. **Scale-aware outlier-resilient pose graph**: Scale the 2/3-frame conflict tolerance to `max(3, round(height * 0.004))`. Dismiss a disagreeing cross-edge only when it is weak (`votes === 2`), every spanned adjacent edge is stronger (`votes >= 3`), and an agreeing cross-edge overlaps it. Relax with 16 weighted Gauss-Seidel passes.
+5. **Coverage/seam consistency & iOS scaling**:
+   - Tighten `selectCoverage` midpoint-skip threshold from `< 0.72h` to `<= 0.70h` so skipped pairs always fit inside `measureSeam`'s dynamically sized primary template search (`>= h/6`).
+   - Trim brief (`< 10%`) elastic overshoot symmetrically at both start and end.
+   - Size `measureSeam`'s primary template dynamically from `expected` and `tolerance(expected)` so the search window never collapses, and permit `vOffset === 0` when iOS `decodeScale < 1` compresses a tiny trailing step below the integer tolerance.
+6. **Clean floating-overlay sampling**: Sample up to 16 half-resolution grayscale frames across the timeline, filter them to `[cleanStartTime, cleanEndTime]` after leading/trailing overlay trimming, and backfill up to 8 frames from `plan` timestamps if fewer than 6 clean samples remain.
+7. **Canvas limits, async Blob export & actionable errors**:
+   - Guard canvas allocations with `checkCanvasLimits` (max height `32767`, max area `16M` on iOS / `250M` on desktop).
+   - Export via `canvas.toBlob("image/png")` + `URL.createObjectURL` (with `toDataURL` fallback and object-URL revocation) and immediately zero the canvas backing store; resolve `blob:` to a data URL only inside Capacitor native photo/share helpers.
+   - Surface structured `ProcessingFailureReason` codes (`no_scrolling_area`, `unverified_overlap`, `ambiguous_periodic_content`, `conflicting_trajectory`, `seam_verification_failed`, `output_too_large`, `unknown`) via an optional 6th callback on `processVideo` so the UI displays concise localized (`en`/`zh`) recovery guidance without changing analytics enums or `processVideo`'s return contract.
+
+### Planned verification
+
+- Keep V1 as default and `?algorithm=v2` opt-in; preserve all existing unit and E2E assertions.
+- Add unit tests in `src/lib/scroll-v2.test.ts`, `src/lib/picsew-utils.test.ts`, and `src/lib/native-media.test.ts` covering static left sidebars, leading overlays, transient mid-recording occlusions, leading elastic bounce, long fast flicks (> 240s), wide-lobe smooth content, clean overlay sampling with terminal sheets, iOS sub-pixel scaling, canvas limits, blob resolution, and structured failure reasons.
+- Run `npm run check`, `npm run build`, `npm run test:unit`, improvement-log tests, `npm run test:e2e:smoke`, and both comparison orders (`V1→V2`, `V2→V1`) on all 17 videos available in the environment (6 real recordings, 10 synthetic overlay fixtures across Chromium WebM and Mobile WebKit MP4, and the orientation control). Flag the 4 private local-only recordings for final Mac gate verification before merging.

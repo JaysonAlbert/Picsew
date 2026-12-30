@@ -34,8 +34,10 @@
     "capacitor.config.ts",
     "vite.config.ts",
     "vitest.config.ts",
+    "vitest.video-gate.config.ts",
     "playwright.config.ts",
-    "e2e"
+    "e2e",
+    "scripts/video-gate"
   ],
   "exclude": ["node_modules"]
 }

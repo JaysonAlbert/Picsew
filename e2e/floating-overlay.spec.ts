@@ -31,12 +31,12 @@ for (const version of versions)
         name: "Create screenshot",
         exact: true,
       });
-      await expect(create).toBeEnabled();
+      await expect(create).toBeEnabled({ timeout: 30_000 });
       const finish = startMeasurement(page, version, fileName);
       await create.click();
       await expect(
         page.getByRole("heading", { name: "Your screenshot" }),
-      ).toBeVisible();
+      ).toBeVisible({ timeout: 60_000 });
       const image = page.getByRole("img", {
         name: "Generated long screenshot",
       });

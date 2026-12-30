@@ -22,8 +22,35 @@ export function recordingPath(file: string) {
   return path.resolve(file);
 }
 
+export const PUBLIC_VIDEOS = [
+  "demo.MP4",
+  "demo1.mp4",
+  "demo2.mp4",
+  "demo3.mp4",
+  "demo4.mp4",
+  "test-video.mp4",
+  "fixtures/floating-overlay/fixed.webm",
+  "fixtures/floating-overlay/white.webm",
+  "fixtures/floating-overlay/dark.webm",
+  "fixtures/floating-overlay/clean.webm",
+  "fixtures/floating-overlay/glass.webm",
+  "fixtures/floating-overlay/fixed.mp4",
+  "fixtures/floating-overlay/white.mp4",
+  "fixtures/floating-overlay/dark.mp4",
+  "fixtures/floating-overlay/clean.mp4",
+  "fixtures/floating-overlay/glass.mp4",
+  "fixtures/media-orientation/red-top-blue-bottom.mp4",
+] as const;
+
+export const PRIVATE_VIDEOS = [
+  "demo5.mp4",
+  "fixtures/recordings/floating-arrow-2026-10-01.mp4",
+  "fixtures/recordings/scroll-2026-12-24-08-26-48.mp4",
+  "fixtures/recordings/scroll-2026-12-24-08-28-04.mp4",
+] as const;
+
 export function retainedVideos() {
-  const videos = new Set<string>();
+  const videos = new Set<string>(PUBLIC_VIDEOS);
   function collect(root: string, dir: string, recurse: boolean) {
     const folder = path.join(root, dir);
     if (!existsSync(folder)) return;
@@ -37,6 +64,11 @@ export function retainedVideos() {
   collect(".", "", false);
   collect(".", "fixtures", true);
   collect(mainCheckout(), "fixtures/recordings", true);
-  videos.add("demo5.mp4");
+  const requirePrivate = process.env.PICSEW_REQUIRE_PRIVATE_VIDEOS === "1";
+  for (const file of PRIVATE_VIDEOS) {
+    if (requirePrivate || existsSync(recordingPath(file))) {
+      videos.add(file);
+    }
+  }
   return videos;
 }
