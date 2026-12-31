@@ -1,6 +1,6 @@
 # Supabase Feedback Setup
 
-Last updated: 2026-03-29
+Last updated: 2026-12-29
 
 This project keeps the frontend integration intentionally simple:
 
@@ -12,9 +12,14 @@ That keeps the current implementation easy to migrate later.
 
 ## What is included in this repo
 
-- SQL migration: [20260329070000_create_feedback_submissions.sql](/Volumes/data/Projects/Picsew/supabase/migrations/20260329070000_create_feedback_submissions.sql)
-- Edge Function: [feedback/index.ts](/Volumes/data/Projects/Picsew/supabase/functions/feedback/index.ts)
-- Client contract: [feedback-backend-contract.md](/Volumes/data/Projects/Picsew/docs/feedback-backend-contract.md)
+- SQL migrations:
+  - [20260329070000_create_feedback_submissions.sql](../supabase/migrations/20260329070000_create_feedback_submissions.sql)
+  - [20261229000000_add_feedback_submissions_constraints.sql](../supabase/migrations/20261229000000_add_feedback_submissions_constraints.sql)
+  - [20261229000100_add_feedback_rate_limiting.sql](../supabase/migrations/20261229000100_add_feedback_rate_limiting.sql)
+- Edge Function:
+  - [feedback/index.ts](../supabase/functions/feedback/index.ts)
+  - [feedback/handler.ts](../supabase/functions/feedback/handler.ts)
+- Client contract: [feedback-backend-contract.md](./feedback-backend-contract.md)
 
 ## Recommended Supabase setup
 
@@ -73,7 +78,21 @@ The function itself uses Supabase-managed environment variables:
 - `SUPABASE_URL`
 - `SUPABASE_SERVICE_ROLE_KEY`
 
+Optional Edge Function security secrets (configure with `supabase secrets set`):
+
+- `FEEDBACK_ALLOWED_ORIGINS`: comma-separated list of trusted browser origins. Defaults to `https://picsew.ibotcloud.top,capacitor://localhost`. Include local dev origins such as `http://localhost:5173` only in non-production environments. Wildcard `*` entries are ignored.
+- `FEEDBACK_RATE_LIMIT_SALT`: secret salt mixed into the SHA-256 hash of the client IP before querying the rate-limit table.
+- `FEEDBACK_RATE_LIMIT_MAX_REQUESTS`: maximum requests allowed per IP hash within the rolling window (default `5`).
+- `FEEDBACK_RATE_LIMIT_WINDOW_SECONDS`: rolling window length in seconds (default `600`, i.e., 10 minutes).
+
 These are available inside Supabase Edge Functions and should not be exposed to the browser.
+
+## Origin checks and rate limiting
+
+Because the endpoint is deployed with `--no-verify-jwt`, the Edge Function enforces two protections alongside payload validation (`32 KiB` body limit, strict allowlists, and `24 KiB` metadata limit) before writing to `public.feedback_submissions`:
+
+1. **Origin allowlist**: Requests with a disallowed `Origin` header receive `403 Forbidden` without `Access-Control-Allow-Origin`. Allowed origins receive the matched origin with `Vary: Origin`. Native clients that do not send an `Origin` header are permitted and receive responses without `Access-Control-Allow-Origin`.
+2. **Durable per-client rate limiting**: After payload validation and before inserting feedback, the function hashes the client IP (`cf-connecting-ip`, rightmost `x-forwarded-for` hop, or `x-real-ip`) with `FEEDBACK_RATE_LIMIT_SALT` and calls `public.check_feedback_rate_limit`. Exceeding the window returns `429 Too Many Requests` with a `Retry-After` header; RPC failures fail closed with `503 Service Unavailable`.
 
 The browser only needs the public `anon` key so it can call the JWT-protected function endpoint.
 

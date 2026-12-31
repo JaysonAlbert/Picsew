@@ -465,3 +465,58 @@
 
 - 实际改动 — 合并 `origin/main`（`95472aa`，合入 PR #67 的 `docs/features/preview-accessible-names.md`、`src/locales/en.json`、`src/locales/zh.json`、`src/components/PreviewView.test.tsx`、`e2e/web-ui.spec.ts` 与 PR #70 的 `docs/features/web-document-lang-sync.md`、`src/i18n.ts`、`src/i18n.test.ts`、`src/components/LanguageSwitcher.tsx`、`src/components/LanguageSwitcher.test.tsx`）；解决 `PICSEW-IMPROVEMENT-LOG.md` 合并冲突，保留分支既有记录前缀并追加合入与本次合并记录。
 - 结果与证据 — `npm run check` 0 错误（7 条既有警告）；`npm run test:unit` 23 个测试文件 160/160 项通过；`npm run build` 成功（14.74s）；`PICSEW_VIDEO_E2E=1 npx playwright test --grep-invert "\[video\]"` 47/47 项通过；`npm run ios:harness:check`、`node --test scripts/agent/check-improvement-log.test.mjs`（3/3）以及 `npm run log:check -- --staged` 与 `npm run log:check -- --base origin/main --head HEAD` 均通过。当前 Linux 沙箱未安装 `ffmpeg`/`ffprobe` 与 `swift`/`xcodebuild`，相关视频门禁与原生 iOS 编译测试由 GitHub Actions CI 验证。
+
+## 2026-12-30 · web-release-integrity-01 · 改动前
+
+- 问题与原因 — `web-release-integrity`。`.github/workflows/deploy.yml` 在单一 job 中同时执行 PR 检查与生产部署，未声明最小权限，且远端晋升前仅检查 `index.html` 与 `assets/` 是否存在，未校验多 chunk 构建产物完整性，也没有 GitHub 构建溯源证明（build provenance attestation）。拟将工作流默认权限收紧为 `contents: read`，将仅限 push 到 `main`/`master` 的发布与溯源隔离到独立 `publish` job（仅授予 `contents: read`、`id-token: write`、`attestations: write`），在 `npm run build` 后生成按 `LC_ALL=C sort` 排序的确定性 `SHA256SUMS`，通过 `actions/attest-build-provenance@v2` 出具溯源证明，并在远端原子切换符号链接前执行 `sha256sum -c --strict` 与精确文件集合校验。
+- 预期 — PR 构建与测试仍仅具只读权限且保留全部既有门禁（日志检查、typecheck、lint、单测、E2E）；任何缺失、损坏或多余文件都会在远端校验阶段非零退出并阻止切换 `/var/www/picsew/build`；`src/lib/deploy-workflow.test.ts` 覆盖上述契约且不削弱既有断言。
+- 环境 — 基线 `977a462`，Linux 沙箱 Node v22.23.5 / npm 10.9.9，运行 `npm run typecheck`、`npm run lint`、`npm run test:unit`、`npm run build`、日志测试以及本地隔离暂存目录脚本验证（正常、截断损坏、缺失、多余文件四类场景）。
+
+## 2026-12-30 · web-release-integrity-01 · 评估后
+
+- 实际改动 — 基于 `977a462`：`docs/web-release-integrity.md` 记录发布完整性与最小权限设计；`.github/workflows/deploy.yml` 设置顶层 `permissions: contents: read`，在 `test-and-build` 构建后生成确定性 `SHA256SUMS` 并在 push 时上传 `web-release` 产物，新增仅限 `main`/`master` push 的 `publish` job（`contents: read`、`id-token: write`、`attestations: write`）执行本地校验、`actions/attest-build-provenance@v2`、上传 `build/*,SHA256SUMS` 到 `/var/www/picsew/.staging`，并在 `Validate and atomically promote release` 切换符号链接前执行 `sha256sum -c --strict` 与精确文件集合比对；`src/lib/deploy-workflow.test.ts` 保留全部既有断言并新增权限隔离、确定性清单、溯源证明与远端校验顺序契约测试。
+- 结果与证据 — `npm run typecheck` 通过；`npm run lint` 0 错误（7 条既有 E2E 警告）；`npm run test:unit` 18 文件 90/90 通过（含 `deploy-workflow.test.ts` 8/8）；`node --test scripts/agent/check-improvement-log.test.mjs` 3/3 通过；`npm run build` 成功生成 11 个产物文件。本地复现远端脚本：两次生成的 `SHA256SUMS` 逐字节一致，干净暂存目录通过校验，截断 `vendor-*.js`、删除 `vendor-*.js`、新增 `assets/extra.js` 三类异常均以非零退出被拒绝。远端 SSH/SCP 传输与 GitHub OIDC 溯源签发需在合并至 `main` 后由真实 Actions 运行验证。
+
+## 2026-12-29 · feedback-validation-03 · 改动前
+
+- 问题与原因 — `feedback-validation`（PR #73 原编号 `feedback-validation-01`，因 PR #83 已占用 `-01`/`-02`，合入时顺延为 `-03`）。公开 Edge Function `supabase/functions/feedback/index.ts` 使用 `SUPABASE_SERVICE_ROLE_KEY` 直接写入 `public.feedback_submissions`，既无请求体大小限制也无服务端 schema 校验和 metadata 白名单，任意客户端可伪造 `id`、`created_at`、`status`、`source`、注入未知键或提交超大负载；表结构也缺少文本长度与 JSONB 体积约束。拟拆分纯 Web API 处理器并增加 32 KiB 流式体长限制、分类白名单校验、服务端系统字段赋值和数据库 `CHECK` 约束，忽略客户端传入的旧系统字段以兼容已部署前端。
+- 预期 — 合法 `bug_report`、`feature_request`、`processing_failure`（含最大长度 12000 字符 `logExcerpt`）返回 `201` 且由服务端写入 `status: "new"`、新 UUID、服务端 `created_at` 和按 `platform` 推导的 `source`；伪造字段、未知键、非法邮箱/参数返回 `400`；超过 32 KiB（含无 `Content-Length` 分块请求）返回 `413` 且不写库。既有前端单测与构建保持通过。
+- 环境 — 基线 `977a462`（合入基线 `9607a80`），Linux 沙箱 Node v22.23.5 + Vitest，验证 `npm run test:unit`、`npm run check`、`npm run build` 和 `npm run log:check`。
+
+## 2026-12-29 · feedback-validation-03 · 评估后
+
+- 实际改动 — 基于 `977a462` 并扁平化至 `9607a80`：更新 `docs/feedback-backend-contract.md` 与 `docs/supabase-feedback-setup.md` 记录 32 KiB 限制、白名单校验与服务端系统字段；新增 `supabase/functions/feedback/handler.ts` 实现 `Content-Length` 与流式 32 KiB 字节上限（`413`）、按类别白名单校验（`400`）、24 KiB metadata 限制、忽略旧客户端 `id`/`createdAt`/`status`/`source` 并由服务端生成 `id`/`created_at`/`status: "new"`/`source`；更新 `supabase/functions/feedback/index.ts` 接入新处理器；新增 `supabase/migrations/20261229000000_add_feedback_submissions_constraints.sql` 为 `message`、`app_version`、`locale`、`email`、`source`、`metadata` 添加 `CHECK` 约束；新增 `src/lib/feedback-function.test.ts` 覆盖合法提交、伪造字段、未知键、分块超限与迁移约束检查。
+- 结果与证据 — `npm run test:unit` 19 个文件 98/98 通过（含新增 12 项 Edge Function 与迁移测试），`npm run check` 零错误（7 条既有 e2e 警告），`npm run build` 成功，`node --test scripts/agent/check-improvement-log.test.mjs` 3/3 通过，`npm run log:check -- --staged` 通过。沙箱未安装 Deno CLI 与 PostgreSQL 实例，Supabase Edge Function 真实部署与数据库迁移需在目标 Supabase 项目推送时复核。
+
+## 2026-12-29 · feedback-cors-rate-limit-01 · 改动前
+
+- 问题与原因 — `feedback-cors-rate-limit`。`supabase/functions/feedback/index.ts` 在所有响应硬编码 `Access-Control-Allow-Origin: *`，且在 `--no-verify-jwt` 公开部署下未校验 `Origin` 或限制单客户端频率，直接使用 `SUPABASE_SERVICE_ROLE_KEY` 写入 `public.feedback_submissions`，任何第三方网页或自动化脚本均可刷库耗尽配额。旧方案缺乏数据库级持久限流与可信来源白名单。拟新增可配置来源白名单 `FEEDBACK_ALLOWED_ORIGINS`（默认 `https://picsew.ibotcloud.top`、`capacitor://localhost`），新增 PostgreSQL 限流表与原子 RPC `public.check_feedback_rate_limit`，抽离纯 Web API 处理器并补充 Deno 与 Vitest 单元测试；不采用仅内存限流（Edge 实例冷启动/多实例下不持久）。
+- 预期 — 允许来源的 `OPTIONS`/`POST` 返回匹配 `Origin` 与 `Vary: Origin` 并成功返回 `201`；未授权 `Origin` 返回 `403` 且不返回 `Access-Control-Allow-Origin`；无 `Origin` 的原生客户端可正常返回 `201` 且不返回 `Access-Control-Allow-Origin`；超出滚动窗口的同一 IP 哈希返回 `429` 与 `Retry-After`；限流 RPC 异常时 fail-closed 返回 `503` 不写库。现有前端反馈客户端与视频算法行为保持不变。
+- 环境 — 基线提交 `977a462`，Linux 沙箱 Node v22.23.5（无 Deno 运行时），计划通过 Vitest 单元测试验证抽离后的处理器、提供 Deno 单测文件，并运行 `npm run check`、`npm run test:unit`、`npm run build` 与 `npm run log:check`。
+
+## 2026-12-29 · feedback-cors-rate-limit-01 · 评估后
+
+- 实际改动 — 基于 `977a462`。`docs/supabase-feedback-setup.md` 补充 `FEEDBACK_ALLOWED_ORIGINS`、`FEEDBACK_RATE_LIMIT_SALT`、`FEEDBACK_RATE_LIMIT_MAX_REQUESTS`、`FEEDBACK_RATE_LIMIT_WINDOW_SECONDS` 及 `403`/`429`/`503` 行为说明。`supabase/migrations/20261229000000_add_feedback_rate_limiting.sql` 新增带 RLS 拒绝策略的 `public.feedback_rate_limits` 表与使用事务级咨询锁的原子 RPC `public.check_feedback_rate_limit`（仅授权 `service_role` 执行）。`supabase/functions/feedback/handler.ts` 抽离可信来源白名单校验、代理 IP 提取（优先 `cf-connecting-ip` 与最右侧 `x-forwarded-for`）、加盐 SHA-256 哈希及限流后写库流程。`supabase/functions/feedback/index.ts` 改为薄入口对接 Deno 环境与 Supabase RPC。`supabase/functions/feedback/handler.test.ts` 与 `src/lib/feedback-handler.test.ts` 覆盖允许来源、未授权 `403`、原生无 `Origin`、`429` + `Retry-After` 与 RPC 异常 fail-closed `503`。
+- 结果与证据 — `npm run test:unit` 19 个文件 96/96 通过（含新增 10 项反馈安全单测）；`npm run check` 0 错误、7 条原有 `e2e/` 警告；`npm run build` 成功；`node --test scripts/agent/check-improvement-log.test.mjs` 3/3 通过；`npm run log:check -- --staged` 与 `--base origin/main --head HEAD` 通过。因沙箱未安装 Deno 与 PostgreSQL 实例，`supabase/functions/feedback/handler.test.ts` 与 SQL 迁移未在本地 Deno/Postgres 中直接执行，需在部署 `supabase db push` 及 `supabase functions deploy` 时复核线上 RPC 权限与环境变量。
+
+## 2026-12-30 · feedback-cors-rate-limit-02 · 改动前
+
+- 问题与原因 — `feedback-cors-rate-limit`。PR #73（`4caf775`）先合入 `main`，新增 `supabase/migrations/20261229000000_add_feedback_submissions_constraints.sql` 与带 32 KiB 限制和严格白名单校验的 `supabase/functions/feedback/handler.ts`，若直接合入 PR #72 会产生迁移时间戳冲突并覆盖服务端校验逻辑。拟将 PR #72 的迁移顺延为 `supabase/migrations/20261229000100_add_feedback_rate_limiting.sql`，在 `supabase/functions/feedback/handler.ts` 与 `supabase/functions/feedback/index.ts` 合并「来源白名单 `403` → 流式体长 `413` → schema 校验 `400` → 持久限流 `503`/`429` → 写库 `201`」完整管线，并更新 `src/lib/feedback-function.test.ts`、`src/lib/feedback-handler.test.ts`、`supabase/functions/feedback/handler.test.ts`、`docs/supabase-feedback-setup.md` 与 `docs/feedback-backend-contract.md`。
+- 预期 — 同时保留 PR #73 的 32 KiB/24 KiB 上限、严格字段白名单与服务端系统字段赋值，以及 PR #72 的可信 `Origin` 校验、加盐 IP 哈希滚动限流与 fail-closed `503`；迁移文件名无时间戳冲突；`npm run check`、`npm run test:unit`、`npm run build`、`npm run test:video:gate` 与 CI 全部通过。
+- 环境 — 基线 `4caf775`，Linux 沙箱 Node 22 + Vitest + ESLint + tsc + Vite + `npm run test:video:gate`。
+
+## 2026-12-30 · feedback-cors-rate-limit-02 · 评估后
+
+- 实际改动 — 基于 `4caf775` 完成 PR #72 与 PR #73 的整合：新增迁移 `supabase/migrations/20261229000100_add_feedback_rate_limiting.sql`（顺延时间戳避免与 `20261229000000_add_feedback_submissions_constraints.sql` 冲突）；在 `supabase/functions/feedback/handler.ts` 保留 PR #73 的 `MAX_FEEDBACK_BODY_BYTES`、`MAX_FEEDBACK_METADATA_BYTES`、`readBoundedJsonBody`、`validateFeedbackPayload` 与系统字段赋值，合并 PR #72 的 `parseAllowedOrigins`、`parsePositiveInt`、`resolveCors`、`extractClientIp`、`hashClientIp` 与 `FeedbackStore` 接口，移除通配 `corsHeaders` 并串起「来源白名单 `403` → 流式体长 `413` → schema 校验 `400` → 持久限流 `503`/`429` → 写库 `201`」完整管线；更新 `supabase/functions/feedback/index.ts` 对接 Supabase RPC 与统一处理器；更新 `src/lib/feedback-function.test.ts` 适配 `getStore`/`rateLimitSalt` 并断言 `Access-Control-Allow-Origin` 与 `Vary: Origin`；新增 `src/lib/feedback-handler.test.ts` 与 `supabase/functions/feedback/handler.test.ts`（测试夹具 `severity` 从 `high` 对齐为 `#73` 枚举 `major`）；更新 `docs/supabase-feedback-setup.md` 与 `docs/feedback-backend-contract.md` 补充双迁移列表及 `403`/`429`/`503` 说明。
+- 结果与证据 — `npm run check` 0 错误（7 条既有 Playwright 警告）；`npm run test:unit` 23 文件 171/171 通过（含 `feedback-handler.test.ts` 10/10 与 `feedback-function.test.ts` 12/12）；`npm run build` 成功（9.07s）；随后由 Husky pre-commit 执行 `npm run test:video:gate` 与 `npm run log:check`。剩余风险：沙箱未安装 Deno 与 PostgreSQL，`supabase/functions/feedback/handler.test.ts` 与两条 SQL 迁移需在目标 Supabase 项目 `supabase db push` / `supabase functions deploy` 时复核。
+
+## 2026-12-30 · static-screenshot-stitching-15 · 改动前
+
+- 问题与原因 — `static-screenshot-stitching`。PR #85 的基线分支 `origin/main` 新增合入 #76（`9607a80`，Web 发布产物 SHA-256 校验与 GitHub 构建溯源）、#73（`4caf775`，反馈接口服务端负载校验与体积上限）与 #72（`619ff82`，反馈接口 CORS 来源白名单与持久限流），与特性分支在 `PICSEW-IMPROVEMENT-LOG.md` 发生合并冲突。
+- 预期 — 在不改写提交历史的前提下合并 `origin/main`（`619ff82`），保留分支既有日志前缀并解决 `PICSEW-IMPROVEMENT-LOG.md` 冲突；全部代码检查、单元测试、构建、工作流 YAML 校验与日志门禁均通过。
+- 环境 — 基于 `b7df2d4` 合并 `origin/main`（`619ff82`），Linux 沙箱 Node 22 + Vitest + TypeScript + ESLint + Vite；Deno/PostgreSQL、无头 FFmpeg 视频门禁、WebKit E2E 与原生 iOS Swift/Xcode 编译测试由目标环境与 GitHub Actions CI 执行。
+
+## 2026-12-30 · static-screenshot-stitching-15 · 评估后
+
+- 实际改动 — 合并 `origin/main`（`619ff82`，合入 PR #76 的 `.github/workflows/deploy.yml`、`docs/web-release-integrity.md`、`src/lib/deploy-workflow.test.ts`，PR #73 的 `docs/feedback-backend-contract.md`、`docs/supabase-feedback-setup.md`、`supabase/functions/feedback/handler.ts`、`supabase/functions/feedback/index.ts`、`supabase/migrations/20261229000000_add_feedback_submissions_constraints.sql`、`src/lib/feedback-function.test.ts`，以及 PR #72 的 `supabase/migrations/20261229000100_add_feedback_rate_limiting.sql`、`supabase/functions/feedback/handler.test.ts`、`src/lib/feedback-handler.test.ts`）；解决 `PICSEW-IMPROVEMENT-LOG.md` 合并冲突，保留分支既有记录前缀并追加合入与本次合并记录。
+- 结果与证据 — `npm run check` 0 错误（7 条既有警告）；`npm run test:unit` 25 个测试文件 186/186 项通过；`npm run build` 成功（8.43s）；Ruby `YAML.safe_load` 校验 `.github/workflows/deploy.yml` 通过；`npm run ios:harness:check`、`node --test scripts/agent/check-improvement-log.test.mjs`（3/3）以及 `npm run log:check -- --staged` 与 `npm run log:check -- --base origin/main --head HEAD` 均通过。当前 Linux 沙箱未安装 `ffmpeg`/`ffprobe`、Deno/PostgreSQL 与 `swift`/`xcodebuild`，相关视频门禁、Supabase 迁移部署与原生 iOS 编译测试由 GitHub Actions CI 与目标环境验证。

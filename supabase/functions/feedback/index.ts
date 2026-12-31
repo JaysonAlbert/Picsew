@@ -1,106 +1,100 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import {
+  createFeedbackHandler,
+  DEFAULT_RATE_LIMIT_MAX_REQUESTS,
+  DEFAULT_RATE_LIMIT_WINDOW_SECONDS,
+  parseAllowedOrigins,
+  parsePositiveInt,
+  type FeedbackRecordInsert,
+  type FeedbackStore,
+  type RateLimitResult,
+} from "./handler.ts";
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers":
-    "authorization, x-client-info, apikey, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
+type RateLimitRpcRow = {
+  allowed?: unknown;
+  remaining?: unknown;
+  retry_after_seconds?: unknown;
 };
 
-const requiredKeys = [
-  "id",
-  "createdAt",
-  "status",
-  "source",
-  "category",
-  "platform",
-  "appVersion",
-  "locale",
-  "message",
-] as const;
-
-const json = (status: number, body: unknown) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: {
-      ...corsHeaders,
-      "Content-Type": "application/json",
+const createSupabaseFeedbackStore = (
+  supabaseUrl: string,
+  serviceRoleKey: string,
+): FeedbackStore => {
+  const supabase = createClient(supabaseUrl, serviceRoleKey, {
+    auth: {
+      persistSession: false,
     },
   });
 
-Deno.serve(async (request) => {
-  if (request.method === "OPTIONS") {
-    return new Response("ok", { headers: corsHeaders });
-  }
+  return {
+    async checkRateLimit(
+      clientHash: string,
+      maxRequests: number,
+      windowSeconds: number,
+    ): Promise<RateLimitResult> {
+      const { data, error } = await supabase.rpc("check_feedback_rate_limit", {
+        p_client_hash: clientHash,
+        p_max_requests: maxRequests,
+        p_window_seconds: windowSeconds,
+      });
 
-  if (request.method !== "POST") {
-    return json(405, { ok: false, error: "Method not allowed" });
-  }
-
-  try {
-    const payload = await request.json();
-
-    for (const key of requiredKeys) {
-      if (!payload?.[key]) {
-        return json(400, {
-          ok: false,
-          error: `Missing required field: ${key}`,
-        });
+      if (error) {
+        throw error;
       }
-    }
 
-    const {
-      id,
-      createdAt,
-      status,
-      source,
-      category,
-      platform,
-      appVersion,
-      locale,
-      email,
-      message,
-      ...metadata
-    } = payload;
+      const row = (Array.isArray(data) ? data[0] : data) as
+        | RateLimitRpcRow
+        | null
+        | undefined;
+      if (!row || typeof row.allowed !== "boolean") {
+        throw new Error("Invalid rate-limit RPC response");
+      }
 
+      return {
+        allowed: row.allowed,
+        remaining: typeof row.remaining === "number" ? row.remaining : 0,
+        retryAfterSeconds:
+          typeof row.retry_after_seconds === "number"
+            ? row.retry_after_seconds
+            : windowSeconds,
+      };
+    },
+
+    async insertFeedback(record: FeedbackRecordInsert): Promise<void> {
+      const { error } = await supabase
+        .from("feedback_submissions")
+        .insert(record);
+
+      if (error) {
+        throw error;
+      }
+    },
+  };
+};
+
+const handler = createFeedbackHandler({
+  allowedOrigins: parseAllowedOrigins(Deno.env.get("FEEDBACK_ALLOWED_ORIGINS")),
+  rateLimitSalt:
+    Deno.env.get("FEEDBACK_RATE_LIMIT_SALT") ||
+    Deno.env.get("SUPABASE_URL") ||
+    "picsew-feedback-rate-limit",
+  maxRequests: parsePositiveInt(
+    Deno.env.get("FEEDBACK_RATE_LIMIT_MAX_REQUESTS"),
+    DEFAULT_RATE_LIMIT_MAX_REQUESTS,
+  ),
+  windowSeconds: parsePositiveInt(
+    Deno.env.get("FEEDBACK_RATE_LIMIT_WINDOW_SECONDS"),
+    DEFAULT_RATE_LIMIT_WINDOW_SECONDS,
+  ),
+  getStore: () => {
     const supabaseUrl = Deno.env.get("SUPABASE_URL");
     const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-
     if (!supabaseUrl || !serviceRoleKey) {
-      return json(500, {
-        ok: false,
-        error: "Supabase environment variables are not configured",
-      });
+      return null;
     }
 
-    const supabase = createClient(supabaseUrl, serviceRoleKey, {
-      auth: {
-        persistSession: false,
-      },
-    });
-
-    const { error } = await supabase.from("feedback_submissions").insert({
-      id,
-      created_at: createdAt,
-      status,
-      source,
-      category,
-      platform,
-      app_version: appVersion,
-      locale,
-      email: email || null,
-      message,
-      metadata,
-    });
-
-    if (error) {
-      console.error("Failed to insert feedback submission", error);
-      return json(500, { ok: false, error: "Failed to store feedback" });
-    }
-
-    return json(201, { ok: true, id });
-  } catch (error) {
-    console.error("Unexpected feedback function error", error);
-    return json(500, { ok: false, error: "Unexpected feedback error" });
-  }
+    return createSupabaseFeedbackStore(supabaseUrl, serviceRoleKey);
+  },
 });
+
+Deno.serve(handler);
