@@ -1,12 +1,16 @@
 export const MAX_FEEDBACK_BODY_BYTES = 32 * 1024;
 export const MAX_FEEDBACK_METADATA_BYTES = 24 * 1024;
 
-export const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers":
-    "authorization, x-client-info, apikey, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-} as const;
+export const DEFAULT_ALLOWED_ORIGINS = [
+  "https://picsew.ibotcloud.top",
+  "capacitor://localhost",
+] as const;
+
+export const DEFAULT_RATE_LIMIT_MAX_REQUESTS = 5;
+export const DEFAULT_RATE_LIMIT_WINDOW_SECONDS = 600;
+
+const ALLOWED_HEADERS = "authorization, x-client-info, apikey, content-type";
+const ALLOWED_METHODS = "POST, OPTIONS";
 
 const PLATFORMS = new Set(["web", "ios"]);
 const CATEGORIES = new Set([
@@ -119,14 +123,38 @@ export interface FeedbackInsertRow {
   metadata: Record<string, string | number | boolean>;
 }
 
-export interface FeedbackHandlerDeps {
-  insertSubmission: (
-    row: FeedbackInsertRow,
-  ) => Promise<{ error: unknown | null }>;
+export type FeedbackRecordInsert = FeedbackInsertRow;
+
+export type RateLimitResult = {
+  allowed: boolean;
+  remaining: number;
+  retryAfterSeconds: number;
+};
+
+export type FeedbackStore = {
+  checkRateLimit: (
+    clientHash: string,
+    maxRequests: number,
+    windowSeconds: number,
+  ) => Promise<RateLimitResult>;
+  insertFeedback: (record: FeedbackRecordInsert) => Promise<void>;
+};
+
+export type FeedbackHandlerDeps = {
+  allowedOrigins?: readonly string[];
+  rateLimitSalt: string;
+  maxRequests?: number;
+  windowSeconds?: number;
+  getStore: () => FeedbackStore | null;
   generateId?: () => string;
   now?: () => string;
-  logError?: (message: string, error: unknown) => void;
-}
+  logger?: Pick<Console, "error">;
+};
+
+export type CorsResolution = {
+  allowed: boolean;
+  headers: Record<string, string>;
+};
 
 type ValidationResult<T> =
   | { ok: true; value: T }
@@ -136,11 +164,127 @@ type BoundedReadResult =
   | { ok: true; payload: unknown }
   | { ok: false; status: 400 | 413; error: string };
 
-const jsonResponse = (status: number, body: unknown) =>
+const normalizeOrigin = (value: string) => value.trim().replace(/\/+$/, "");
+
+export const parseAllowedOrigins = (raw?: string): string[] => {
+  if (!raw || !raw.trim()) {
+    return [...DEFAULT_ALLOWED_ORIGINS];
+  }
+
+  const parsed = raw
+    .split(",")
+    .map(normalizeOrigin)
+    .filter((origin) => origin.length > 0 && origin !== "*");
+
+  return parsed.length > 0
+    ? Array.from(new Set(parsed))
+    : [...DEFAULT_ALLOWED_ORIGINS];
+};
+
+export const parsePositiveInt = (
+  raw: string | undefined,
+  fallback: number,
+): number => {
+  if (!raw) {
+    return fallback;
+  }
+
+  const parsed = Number.parseInt(raw.trim(), 10);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+};
+
+export const resolveCors = (
+  request: Request,
+  allowedOrigins: readonly string[] = DEFAULT_ALLOWED_ORIGINS,
+): CorsResolution => {
+  const rawOrigin = request.headers.get("origin");
+  if (rawOrigin === null) {
+    return {
+      allowed: true,
+      headers: {
+        Vary: "Origin",
+      },
+    };
+  }
+
+  const origin = normalizeOrigin(rawOrigin);
+  if (origin.length === 0) {
+    return {
+      allowed: true,
+      headers: {
+        Vary: "Origin",
+      },
+    };
+  }
+
+  if (allowedOrigins.includes(origin)) {
+    return {
+      allowed: true,
+      headers: {
+        "Access-Control-Allow-Origin": origin,
+        "Access-Control-Allow-Headers": ALLOWED_HEADERS,
+        "Access-Control-Allow-Methods": ALLOWED_METHODS,
+        Vary: "Origin",
+      },
+    };
+  }
+
+  return {
+    allowed: false,
+    headers: {
+      Vary: "Origin",
+    },
+  };
+};
+
+export const extractClientIp = (headers: Headers): string => {
+  const cfIp = headers.get("cf-connecting-ip")?.trim();
+  if (cfIp) {
+    return cfIp;
+  }
+
+  const forwardedFor = headers.get("x-forwarded-for");
+  if (forwardedFor) {
+    const hops = forwardedFor
+      .split(",")
+      .map((part) => part.trim())
+      .filter((part) => part.length > 0);
+    const rightmostHop = hops[hops.length - 1];
+    if (rightmostHop) {
+      return rightmostHop;
+    }
+  }
+
+  const realIp = headers.get("x-real-ip")?.trim();
+  if (realIp) {
+    return realIp;
+  }
+
+  return "unknown";
+};
+
+export const hashClientIp = async (
+  ip: string,
+  salt: string,
+): Promise<string> => {
+  const encoded = new TextEncoder().encode(`${salt}:${ip}`);
+  const digest = await crypto.subtle.digest("SHA-256", encoded);
+  return Array.from(new Uint8Array(digest))
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+};
+
+const jsonResponse = (
+  status: number,
+  body: unknown,
+  corsHeaders: Record<string, string>,
+  extraHeaders?: Record<string, string>,
+) =>
   new Response(JSON.stringify(body), {
     status,
     headers: {
       ...corsHeaders,
+      ...extraHeaders,
       "Content-Type": "application/json",
     },
   });
@@ -691,19 +835,31 @@ export const validateFeedbackPayload = (
 };
 
 export const createFeedbackHandler = (deps: FeedbackHandlerDeps) => {
-  const logError =
-    deps.logError ??
-    ((message: string, error: unknown) => {
-      console.error(message, error);
-    });
+  const allowedOrigins = deps.allowedOrigins ?? DEFAULT_ALLOWED_ORIGINS;
+  const maxRequests = deps.maxRequests ?? DEFAULT_RATE_LIMIT_MAX_REQUESTS;
+  const windowSeconds = deps.windowSeconds ?? DEFAULT_RATE_LIMIT_WINDOW_SECONDS;
+  const logger = deps.logger ?? console;
 
   return async (request: Request): Promise<Response> => {
+    const cors = resolveCors(request, allowedOrigins);
+    if (!cors.allowed) {
+      return jsonResponse(
+        403,
+        { ok: false, error: "Origin not allowed" },
+        cors.headers,
+      );
+    }
+
     if (request.method === "OPTIONS") {
-      return new Response("ok", { headers: corsHeaders });
+      return new Response("ok", { headers: cors.headers });
     }
 
     if (request.method !== "POST") {
-      return jsonResponse(405, { ok: false, error: "Method not allowed" });
+      return jsonResponse(
+        405,
+        { ok: false, error: "Method not allowed" },
+        cors.headers,
+      );
     }
 
     try {
@@ -712,10 +868,14 @@ export const createFeedbackHandler = (deps: FeedbackHandlerDeps) => {
         MAX_FEEDBACK_BODY_BYTES,
       );
       if (!bodyResult.ok) {
-        return jsonResponse(bodyResult.status, {
-          ok: false,
-          error: bodyResult.error,
-        });
+        return jsonResponse(
+          bodyResult.status,
+          {
+            ok: false,
+            error: bodyResult.error,
+          },
+          cors.headers,
+        );
       }
 
       const validation = validateFeedbackPayload(bodyResult.payload, {
@@ -723,32 +883,91 @@ export const createFeedbackHandler = (deps: FeedbackHandlerDeps) => {
         now: deps.now,
       });
       if (!validation.ok) {
-        return jsonResponse(400, { ok: false, error: validation.error });
+        return jsonResponse(
+          400,
+          { ok: false, error: validation.error },
+          cors.headers,
+        );
+      }
+
+      const store = deps.getStore();
+      if (!store) {
+        return jsonResponse(
+          500,
+          {
+            ok: false,
+            error: "Supabase environment variables are not configured",
+          },
+          cors.headers,
+        );
+      }
+
+      const clientIp = extractClientIp(request.headers);
+      const clientHash = await hashClientIp(clientIp, deps.rateLimitSalt);
+
+      let rateLimit: RateLimitResult;
+      try {
+        rateLimit = await store.checkRateLimit(
+          clientHash,
+          maxRequests,
+          windowSeconds,
+        );
+      } catch (rateLimitError) {
+        logger.error("Failed to check feedback rate limit", rateLimitError);
+        return jsonResponse(
+          503,
+          {
+            ok: false,
+            error: "Feedback rate limiting is temporarily unavailable",
+          },
+          cors.headers,
+        );
+      }
+
+      if (!rateLimit.allowed) {
+        const retryAfter = Math.max(1, Math.ceil(rateLimit.retryAfterSeconds));
+        return jsonResponse(
+          429,
+          {
+            ok: false,
+            error: "Too many feedback submissions. Please try again later.",
+          },
+          cors.headers,
+          {
+            "Retry-After": String(retryAfter),
+          },
+        );
       }
 
       const row = validation.value;
-      const { error } = await deps.insertSubmission(row);
-
-      if (error) {
-        logError("Failed to insert feedback submission", error);
-        return jsonResponse(500, {
-          ok: false,
-          error: "Failed to store feedback",
-        });
+      try {
+        await store.insertFeedback(row);
+      } catch (insertError) {
+        logger.error("Failed to insert feedback submission", insertError);
+        return jsonResponse(
+          500,
+          { ok: false, error: "Failed to store feedback" },
+          cors.headers,
+        );
       }
 
-      return jsonResponse(201, {
-        ok: true,
-        id: row.id,
-        status: row.status,
-        createdAt: row.created_at,
-      });
+      return jsonResponse(
+        201,
+        {
+          ok: true,
+          id: row.id,
+          status: row.status,
+          createdAt: row.created_at,
+        },
+        cors.headers,
+      );
     } catch (error) {
-      logError("Unexpected feedback function error", error);
-      return jsonResponse(500, {
-        ok: false,
-        error: "Unexpected feedback error",
-      });
+      logger.error("Unexpected feedback function error", error);
+      return jsonResponse(
+        500,
+        { ok: false, error: "Unexpected feedback error" },
+        cors.headers,
+      );
     }
   };
 };

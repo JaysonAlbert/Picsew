@@ -45,8 +45,11 @@ Recommended:
 
 - `201 Created` (or `200 OK`) for success with `{ "ok": true, "id": "<uuid>", "status": "new", "createdAt": "<iso>" }`
 - `400 Bad Request` for malformed JSON, invalid field values, or unknown metadata keys
-- `413 Payload Too Large` when the request body exceeds `32 KiB`
+- `403 Forbidden` when the request `Origin` header is not in the configured allowlist (without `Access-Control-Allow-Origin`)
 - `405 Method Not Allowed` for non-`POST` / non-`OPTIONS` requests
+- `413 Payload Too Large` when the request body exceeds `32 KiB`
+- `429 Too Many Requests` (with `Retry-After`) when the client IP hash exceeds the rolling-window rate limit
+- `503 Service Unavailable` when the rate-limit check is unavailable (fail closed)
 
 Any non-2xx response is treated as a submission failure by the client.
 
@@ -56,7 +59,7 @@ Any non-2xx response is treated as a submission failure by the client.
 - Firebase HTTPS Function
 - Minimal Node/Express endpoint
 
-For the current Picsew setup, the recommended first implementation is the Supabase Edge Function described in [supabase-feedback-setup.md](/Volumes/data/Projects/Picsew/docs/supabase-feedback-setup.md).
+For the current Picsew setup, the recommended first implementation is the Supabase Edge Function described in [supabase-feedback-setup.md](./supabase-feedback-setup.md).
 
 ## Environment variable
 
