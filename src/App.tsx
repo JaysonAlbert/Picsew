@@ -772,7 +772,12 @@ export default function App() {
         description={t("app.subtitle")}
         keywords="screenshot, stitching, long screenshot, video to image, picsew"
       />
-      <Toaster position="top-center" theme={theme} />
+      <Toaster
+        position="top-center"
+        offset={{ top: 76 }}
+        mobileOffset={{ top: 76 }}
+        theme={theme}
+      />
       {!isPreview && (
         <header className="product-header ios-safe-top">
           {currentView === "feedback" ? (
