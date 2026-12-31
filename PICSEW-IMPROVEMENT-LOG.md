@@ -289,3 +289,14 @@
 
 - 实际改动 — 基于 `c4f5bbc`，新增 `docs/fixes/toast-header-clearance.md` 记录根因、方案取舍与验证计划；在 `src/App.tsx` 为 `<Toaster>` 增加 `offset={{ top: 76 }}` 与 `mobileOffset={{ top: 76 }}`，使顶部 toast 落在导航栏下方而不遮挡 `New capture` 与缩放按钮；在 `e2e/analytics.spec.ts` 为 `download_error` 用例中的 `New capture` 点击设置 `{ timeout: 15_000 }` 避免未来遮挡再次拖满 900s 超时。
 - 结果与证据 — `npm run check` 0 错误（7 条既有 Playwright 警告）；`npm run test:unit` 19 文件 136/136 通过；`npm run build` 成功（8.74s）；随后由 Husky pre-commit 执行 `npm run test:video:gate` 并由 GitHub Actions `deploy.yml` 复测 `chromium`、`firefox` 与 `mobile-webkit`（重点确认 `download_error` 首次点击通过且不再出现 ~19m 重试超时）。剩余风险：若后续顶部导航栏高度随大字号显著增加，76px 偏移可能需要进一步动态测量或改用 CSS 变量。
+
+## 2026-12-29 · preview-label-in-name-01 · 改动前
+
+- 问题与原因 — `preview-label-in-name`。Playwright 与 axe-core 审计发现 `src/components/PreviewView.tsx` 顶部按钮违反 WCAG 2.2 SC 2.5.3（Label in Name / F96）：`.product-zoom-toggle` 可见文本为 `1×` / `2×`，但中英文 `aria-label`（`preview.actions.zoomIn`、`preview.actions.zoomOut`）未包含 `1×` / `2×`；中文 `.product-new-capture` 可见文本为 `新建`，但 `aria-label`（`preview.actions.startOver`）为 `重新创建`，未包含 `新建`。相比修改可见布局，按 WCAG Technique G208 调整多语言 `aria-label` 文案使其以可见文本开头可零视觉改动修复语音控制与屏幕阅读器一致性。详见 `docs/features/preview-accessible-names.md`。
+- 预期 — 中英文环境下 `.product-new-capture` 和 `.product-zoom-toggle`（`1×` 与 `2×` 两种状态）的可访问名称均以各自可见文本开头（使用 U+00D7 `×`）；保持英文 `preview.actions.startOver` 为 `New capture`、保持 `aria-pressed`、缩放行为、样式与既有分析/UI 测试兼容。
+- 环境 — 基线 `977a462`，本地 Node 22、Vitest、ESLint、TypeScript、Vite 构建与 Playwright 浏览器验证（覆盖中英文及 1×/2× 缩放状态）。
+
+## 2026-12-29 · preview-label-in-name-01 · 评估后
+
+- 实际改动 — 基于 `977a462`。新增 `docs/features/preview-accessible-names.md` 记录无障碍问题与方案。更新 `src/locales/en.json` 中 `preview.actions.zoomIn` 为 `1×, zoom to 2×`、`preview.actions.zoomOut` 为 `2×, fit width`（保留 `startOver` 为 `New capture`）。更新 `src/locales/zh.json` 中 `preview.actions.startOver` 为 `新建长截图`、`preview.actions.zoomIn` 为 `1×，放大到 2×`、`preview.actions.zoomOut` 为 `2×，适应宽度`。在 `src/components/PreviewView.test.tsx` 增加中英文可见标签与可访问名称一致性单测。在 `e2e/web-ui.spec.ts` 更新缩放按钮精确可访问名称选择器。确认 `src/components/PreviewView.tsx` 绑定与 `aria-pressed` 保持不变。
+- 结果与证据 — `npm run check` 零错误（7 条原有警告），`npm run test:unit` 18 文件 87 项通过，`npm run build` 成功，`node --test scripts/agent/check-improvement-log.test.mjs` 3/3 通过。使用本机预装 Chrome 运行 `e2e/web-ui.spec.ts` 与 `e2e/analytics.spec.ts` 27/27 通过；实机浏览器脚本验证 `en-US` 与 `zh-CN` 下 `.product-new-capture` 与 `.product-zoom-toggle`（`1×`/`2×` 状态及 `aria-pressed`）均以可见文本开头且视觉布局无变化。沙盒缺少 Playwright 默认 `chromium_headless_shell-1161` 与 WebKit 对应版本及本地私有视频样本，故未在沙盒执行 `npm run test:video:gate`，需依赖 CI/本地完整视频门禁验证（本次改动仅涉及多语言文案与测试，未触及拼接算法）。

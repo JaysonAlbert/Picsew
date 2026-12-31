@@ -703,11 +703,15 @@ test("precision studio fixes feedback buttons, anchored menu, theme toggle, and 
   await page.screenshot({
     path: testInfo.outputPath("m3-desktop-preview.png"),
   });
-  await page.getByRole("button", { name: "Zoom to 2×", exact: true }).click();
+  await page
+    .getByRole("button", { name: "1×, zoom to 2×", exact: true })
+    .click();
   await expect
     .poll(async () => (await image.boundingBox())!.width)
     .toBeCloseTo(fitted!.width * 2, 0);
-  await page.getByRole("button", { name: "Fit width", exact: true }).click();
+  await page
+    .getByRole("button", { name: "2×, fit width", exact: true })
+    .click();
   await expect
     .poll(async () => (await image.boundingBox())!.width)
     .toBeCloseTo(fitted!.width, 0);
