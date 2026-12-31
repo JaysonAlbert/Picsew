@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ExportOptionsSheet } from "./ExportOptionsSheet";
 import { PreviewView } from "./PreviewView";
 import { DEFAULT_EXPORT_OPTIONS } from "../lib/export-engine";
+import enLocale from "../locales/en.json";
+import zhLocale from "../locales/zh.json";
 
 const supportsImageSharingMock = vi.fn();
 
@@ -59,6 +61,18 @@ describe("PreviewView", () => {
     expect(markup).toContain("preview.actions.download");
     expect(markup).toContain('data-testid="preview-export-options-btn"');
     expect(markup).not.toContain("preview.actions.share");
+  });
+
+  it("aligns English and Chinese preview header accessible names with visible labels", () => {
+    const locales = [enLocale, zhLocale] as const;
+
+    for (const messages of locales) {
+      const { actions } = messages.preview;
+
+      expect(actions.startOver.startsWith(actions.new)).toBe(true);
+      expect(actions.zoomIn.startsWith("1×")).toBe(true);
+      expect(actions.zoomOut.startsWith("2×")).toBe(true);
+    }
   });
 
   it("renders JPG quality slider and slice ratio chips in ExportOptionsSheet", () => {
