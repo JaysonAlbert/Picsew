@@ -76,6 +76,96 @@ describe("Web deploy workflow atomic release contract", () => {
     expect(workflow).toContain('method: "HEAD"');
   });
 
+  it("defaults workflow permissions to contents: read and scopes write permissions to the push-only publish job", () => {
+    const jobsIdx = workflow.indexOf("\njobs:\n");
+    expect(jobsIdx).toBeGreaterThan(-1);
+
+    const topLevel = workflow.slice(0, jobsIdx);
+    expect(topLevel).toMatch(/permissions:\s*\n\s+contents:\s*read/);
+    expect(topLevel).not.toContain("id-token: write");
+    expect(topLevel).not.toContain("attestations: write");
+
+    const publishJobIdx = workflow.indexOf("\n  publish:\n");
+    expect(publishJobIdx).toBeGreaterThan(jobsIdx);
+
+    const prePublishJobs = workflow.slice(jobsIdx, publishJobIdx);
+    const publishJob = workflow.slice(publishJobIdx);
+
+    expect(prePublishJobs).not.toContain("id-token: write");
+    expect(prePublishJobs).not.toContain("attestations: write");
+    expect(prePublishJobs).not.toContain("actions/attest-build-provenance");
+
+    expect(publishJob).toContain("needs: deploy");
+    expect(publishJob).toMatch(
+      /if:\s*github\.event_name == 'push' && \(github\.ref == 'refs\/heads\/main' \|\| github\.ref == 'refs\/heads\/master'\)/,
+    );
+    expect(publishJob).toMatch(
+      /permissions:\s*\n\s+contents:\s*read\s*\n\s+id-token:\s*write\s*\n\s+attestations:\s*write/,
+    );
+  });
+
+  it("generates a deterministic SHA256SUMS manifest immediately after npm run build", () => {
+    const buildIdx = workflow.indexOf("run: npm run build");
+    const manifestIdx = workflow.indexOf(
+      "name: Generate SHA-256 release manifest",
+    );
+    const uploadArtifactIdx = workflow.indexOf("name: Upload release artifact");
+
+    expect(buildIdx).toBeGreaterThan(-1);
+    expect(manifestIdx).toBeGreaterThan(buildIdx);
+    expect(uploadArtifactIdx).toBeGreaterThan(manifestIdx);
+
+    const manifestStep = workflow.slice(manifestIdx, uploadArtifactIdx);
+    expect(manifestStep).toContain("cd build");
+    expect(manifestStep).toContain("LC_ALL=C sort");
+    expect(manifestStep).toContain('sha256sum "$file"');
+    expect(manifestStep).toContain("> SHA256SUMS");
+    expect(manifestStep).toContain("test -s SHA256SUMS");
+  });
+
+  it("emits a GitHub build provenance attestation in the push-only publish job", () => {
+    const publishJobIdx = workflow.indexOf("\n  publish:\n");
+    expect(publishJobIdx).toBeGreaterThan(-1);
+
+    const publishJob = workflow.slice(publishJobIdx);
+    const attestIdx = publishJob.indexOf(
+      "uses: actions/attest-build-provenance",
+    );
+    const prepareIdx = publishJob.indexOf("name: Prepare staging directory");
+
+    expect(attestIdx).toBeGreaterThan(-1);
+    expect(prepareIdx).toBeGreaterThan(attestIdx);
+    expect(publishJob).toContain("subject-path:");
+    expect(publishJob).toContain("SHA256SUMS");
+    expect(publishJob).toContain("build/**/*");
+  });
+
+  it("uploads SHA256SUMS to staging and verifies checksums and exact file set before promoting", () => {
+    expect(workflow).toContain('source: "build/*,SHA256SUMS"');
+
+    const promoteIdx = workflow.indexOf(
+      "name: Validate and atomically promote release",
+    );
+    const verifyIdx = workflow.indexOf("name: Verify live deployment");
+    expect(promoteIdx).toBeGreaterThan(-1);
+    expect(verifyIdx).toBeGreaterThan(promoteIdx);
+
+    const promoteStep = workflow.slice(promoteIdx, verifyIdx);
+    const shaCheckIdx = promoteStep.indexOf(
+      'sha256sum -c --strict "$MANIFEST"',
+    );
+    const fileSetCheckIdx = promoteStep.indexOf(
+      'if [ "$EXPECTED_FILES" != "$ACTUAL_FILES" ]; then',
+    );
+    const moveStageIdx = promoteStep.indexOf('mv "$STAGE" "$RELEASE_DIR"');
+    const swapLinkIdx = promoteStep.indexOf('mv -Tf "$NEXT_LINK" "$LIVE"');
+
+    expect(shaCheckIdx).toBeGreaterThan(-1);
+    expect(fileSetCheckIdx).toBeGreaterThan(shaCheckIdx);
+    expect(moveStageIdx).toBeGreaterThan(fileSetCheckIdx);
+    expect(swapLinkIdx).toBeGreaterThan(moveStageIdx);
+  });
+
   it("gates deployment behind browser-free video checks and multi-browser E2E", () => {
     expect(workflow).toContain("verify-core:");
     expect(workflow).toContain("npm run test:video:gate");

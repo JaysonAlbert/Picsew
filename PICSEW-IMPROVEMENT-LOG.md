@@ -311,3 +311,14 @@
 
 - 实际改动 — 基于 `977a462`。新增设计文档 `docs/features/web-document-lang-sync.md`。在 `src/i18n.ts` 新增并导出 `resolveDocumentLanguage` 与 `syncDocumentLanguage`（带 `typeof document !== "undefined"` 防护），在 `i18n.on("languageChanged", ...)` 与 `i18n.init(...).then(...)` 中同步 `document.documentElement.lang`。在 `src/components/LanguageSwitcher.tsx` 基于 `resolvedLanguage ?? language` 计算 `targetLang`，为可见标签与 `sr-only` `<span>` 添加 `lang={targetLang}` 并保持 `title` 一致。新增单测 `src/i18n.test.ts` 与 `src/components/LanguageSwitcher.test.tsx`。
 - 结果与证据 — `npm run test:unit` 20 个文件 94/94 通过；`npm run check` 零错误、7 条原有 `e2e/` 警告；`npm run build` 成功；`node --test scripts/agent/check-improvement-log.test.mjs` 3/3 通过；本地 `vite preview` + 无头 Chrome 实测验证英文/中文切换及 `zh-CN`/`fr-FR` 启动均同步 `<html lang>` 且 `LanguageSwitcher` 输出正确 `lang` 属性与视觉布局。沙盒缺少匹配 Playwright 1.51.0 版本的内置浏览器二进制，本地未执行 `npm run test:e2e:smoke` 与 `npm run test:video:gate`，需由 CI 补全 E2E 验证。
+
+## 2026-12-30 · web-release-integrity-01 · 改动前
+
+- 问题与原因 — `web-release-integrity`。`.github/workflows/deploy.yml` 在单一 job 中同时执行 PR 检查与生产部署，未声明最小权限，且远端晋升前仅检查 `index.html` 与 `assets/` 是否存在，未校验多 chunk 构建产物完整性，也没有 GitHub 构建溯源证明（build provenance attestation）。拟将工作流默认权限收紧为 `contents: read`，将仅限 push 到 `main`/`master` 的发布与溯源隔离到独立 `publish` job（仅授予 `contents: read`、`id-token: write`、`attestations: write`），在 `npm run build` 后生成按 `LC_ALL=C sort` 排序的确定性 `SHA256SUMS`，通过 `actions/attest-build-provenance@v2` 出具溯源证明，并在远端原子切换符号链接前执行 `sha256sum -c --strict` 与精确文件集合校验。
+- 预期 — PR 构建与测试仍仅具只读权限且保留全部既有门禁（日志检查、typecheck、lint、单测、E2E）；任何缺失、损坏或多余文件都会在远端校验阶段非零退出并阻止切换 `/var/www/picsew/build`；`src/lib/deploy-workflow.test.ts` 覆盖上述契约且不削弱既有断言。
+- 环境 — 基线 `977a462`，Linux 沙箱 Node v22.23.5 / npm 10.9.9，运行 `npm run typecheck`、`npm run lint`、`npm run test:unit`、`npm run build`、日志测试以及本地隔离暂存目录脚本验证（正常、截断损坏、缺失、多余文件四类场景）。
+
+## 2026-12-30 · web-release-integrity-01 · 评估后
+
+- 实际改动 — 基于 `977a462`：`docs/web-release-integrity.md` 记录发布完整性与最小权限设计；`.github/workflows/deploy.yml` 设置顶层 `permissions: contents: read`，在 `test-and-build` 构建后生成确定性 `SHA256SUMS` 并在 push 时上传 `web-release` 产物，新增仅限 `main`/`master` push 的 `publish` job（`contents: read`、`id-token: write`、`attestations: write`）执行本地校验、`actions/attest-build-provenance@v2`、上传 `build/*,SHA256SUMS` 到 `/var/www/picsew/.staging`，并在 `Validate and atomically promote release` 切换符号链接前执行 `sha256sum -c --strict` 与精确文件集合比对；`src/lib/deploy-workflow.test.ts` 保留全部既有断言并新增权限隔离、确定性清单、溯源证明与远端校验顺序契约测试。
+- 结果与证据 — `npm run typecheck` 通过；`npm run lint` 0 错误（7 条既有 E2E 警告）；`npm run test:unit` 18 文件 90/90 通过（含 `deploy-workflow.test.ts` 8/8）；`node --test scripts/agent/check-improvement-log.test.mjs` 3/3 通过；`npm run build` 成功生成 11 个产物文件。本地复现远端脚本：两次生成的 `SHA256SUMS` 逐字节一致，干净暂存目录通过校验，截断 `vendor-*.js`、删除 `vendor-*.js`、新增 `assets/extra.js` 三类异常均以非零退出被拒绝。远端 SSH/SCP 传输与 GitHub OIDC 溯源签发需在合并至 `main` 后由真实 Actions 运行验证。
