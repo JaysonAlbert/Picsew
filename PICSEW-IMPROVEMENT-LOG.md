@@ -410,3 +410,25 @@
 
 - 实际改动 — 合并 `origin/main`（`c4f5bbc`，合入 `docs/features/unified-export-sheet.md`、`src/components/ExportOptionsSheet.tsx`、`src/components/PreviewView.tsx`、`src/components/PreviewView.test.tsx`、`src/lib/export-engine.ts`、`src/lib/export-engine.test.ts`、`src/lib/export-pdf.ts`、`src/lib/export-zip.ts`、`src/lib/native-media.ts`、`src/locales/en.json`、`src/locales/zh.json`、`src/styles/product.css`、`apps/ios-native/PicsewApp/Core/PicsewAutomationSupport.swift`、`apps/ios-native/PicsewApp/Core/PicsewStitchedImage+Export.swift`、移除 `apps/ios-native/PicsewApp/Core/PicsewStitchedImage+PNG.swift`、`apps/ios-native/PicsewApp/Features/Preview/PreviewFeature.swift` 与 `apps/ios-native/PicsewApp/Tests/PicsewAppTests/PicsewAppTests.swift`）；解决 `apps/ios-native/HostApp/App/PicsewHostApp.swift`、`apps/ios-native/PicsewApp/Core/PicsewSystemClient.swift`、`src/lib/native-media.test.ts` 与 `e2e/web-ui.spec.ts` 的合并冲突，同时在 `apps/ios-native/PicsewApp/Core/PicsewAppShellModel.swift` 中将 `selectImages`/`appendImages` 内的 `shareURL = nil` 更新为清空 `shareURLs` 与 `customShareURLs`，并在 `src/App.tsx` 的静态截图完成路径补充 `setImageDimensions` 以供导出面板直接读取尺寸；解决 `PICSEW-IMPROVEMENT-LOG.md` 冲突，保留分支既有记录前缀并追加合入与本次合并记录。
 - 结果与证据 — `npm run check` 0 错误（7 条既有警告）；`npm run test:unit` 21 个测试文件 151/151 项通过；`npm run build` 成功；`PICSEW_VIDEO_E2E=1 npx playwright test --grep-invert "\[video\]"` 47/47 项通过（含静态截图拼接与统一导出面板 ZIP/PDF 端到端用例）；`npx prettier --check` 校验修改的 TypeScript 文件通过；`npm run ios:harness:check`、`node --test scripts/agent/check-improvement-log.test.mjs`（3/3）以及 `npm run log:check -- --staged` 与 `npm run log:check -- --base origin/main --head HEAD` 均通过。当前 Linux 沙箱未安装 `ffmpeg`/`ffprobe` 与 `swift`/`xcodebuild`，相关视频门禁与原生 iOS 编译测试由 GitHub Actions CI 验证。
+
+## 2026-12-30 · toast-header-clearance-01 · 改动前
+
+- 问题与原因 — `toast-header-clearance`。`src/App.tsx` 中的 `<Toaster position="top-center" theme={theme} />` 使用 Sonner 默认顶部偏移，在移动端直接覆盖 `.product-preview-header`（`New capture`、标题与 `1×` 缩放按钮）。CI `mobile-webkit` 执行 `e2e/analytics.spec.ts` 的 `download_error` 用例时，错误 toast 拦截点击，Playwright 重试点击悬停导致 toast 展开并暂停自动消失，拖满 900s 超时后 retry #1 才秒过（PR #78 `52754893723` 与 PR #84 `52781584584` 均耗时 ~19m）。不选择移至底部（可能遮挡主操作栏），也不选择在测试中 force click 或手动关 toast（会掩盖真实遮挡）。拟在 `src/App.tsx` 为 `Toaster` 设置 `offset={{ top: 76 }}` 与 `mobileOffset={{ top: 76 }}`（`sonner@2.0.3` 原生支持），并在 `e2e/analytics.spec.ts` 为 `New capture` 点击加 `{ timeout: 15_000 }`。详见 `docs/fixes/toast-header-clearance.md`。
+- 预期 — 错误/提示 toast 显示在顶部导航栏下方，不遮挡 `New capture` 与缩放按钮；`mobile-webkit` `download_error` 首次点击即成功，CI 时长回到 ~3–4m；即使未来出现回归也在 15s 内快速失败而非卡满 15m；其余页面、构建与视频门禁不受影响。
+- 环境 — 基线 `c4f5bbc`，Linux 沙箱执行 `npm run check`、`npm run test:unit`、`npm run build`、`npm run test:video:gate`；三端浏览器 E2E（含 `mobile-webkit`）由 GitHub Actions `deploy.yml` 复测验证。
+
+## 2026-12-30 · toast-header-clearance-01 · 评估后
+
+- 实际改动 — 基于 `c4f5bbc`，新增 `docs/fixes/toast-header-clearance.md` 记录根因、方案取舍与验证计划；在 `src/App.tsx` 为 `<Toaster>` 增加 `offset={{ top: 76 }}` 与 `mobileOffset={{ top: 76 }}`，使顶部 toast 落在导航栏下方而不遮挡 `New capture` 与缩放按钮；在 `e2e/analytics.spec.ts` 为 `download_error` 用例中的 `New capture` 点击设置 `{ timeout: 15_000 }` 避免未来遮挡再次拖满 900s 超时。
+- 结果与证据 — `npm run check` 0 错误（7 条既有 Playwright 警告）；`npm run test:unit` 19 文件 136/136 通过；`npm run build` 成功（8.74s）；随后由 Husky pre-commit 执行 `npm run test:video:gate` 并由 GitHub Actions `deploy.yml` 复测 `chromium`、`firefox` 与 `mobile-webkit`（重点确认 `download_error` 首次点击通过且不再出现 ~19m 重试超时）。剩余风险：若后续顶部导航栏高度随大字号显著增加，76px 偏移可能需要进一步动态测量或改用 CSS 变量。
+
+## 2026-12-30 · static-screenshot-stitching-13 · 改动前
+
+- 问题与原因 — `static-screenshot-stitching`。PR #85 的基线分支 `origin/main` 新增合入 #87（`13ea3b5`，顶部 toast 避让导航栏修复），与特性分支在 `PICSEW-IMPROVEMENT-LOG.md` 发生合并冲突。
+- 预期 — 在不改写提交历史的前提下合并 `origin/main`（`13ea3b5`），保留分支既有日志前缀并解决 `PICSEW-IMPROVEMENT-LOG.md` 冲突；全部代码检查、单元测试、构建、非视频 E2E 与日志门禁均通过。
+- 环境 — 基于 `fc121c6` 合并 `origin/main`（`13ea3b5`），Linux 沙箱 Node 22 + Vitest + TypeScript + ESLint + Chromium Playwright；无头 FFmpeg 视频门禁、WebKit E2E 与原生 iOS Swift/Xcode 编译测试由 GitHub Actions CI 执行。
+
+## 2026-12-30 · static-screenshot-stitching-13 · 评估后
+
+- 实际改动 — 合并 `origin/main`（`13ea3b5`，合入 `docs/fixes/toast-header-clearance.md`、`src/App.tsx` 的 `<Toaster>` `offset`/`mobileOffset` 顶部偏移与 `e2e/analytics.spec.ts` 的 `New capture` 超时设置）；解决 `PICSEW-IMPROVEMENT-LOG.md` 合并冲突，保留分支既有记录前缀并追加合入与本次合并记录。
+- 结果与证据 — `npm run check` 0 错误（7 条既有警告）；`npm run test:unit` 21 个测试文件 151/151 项通过；`npm run build` 成功（8.37s）；`PICSEW_VIDEO_E2E=1 npx playwright test --grep-invert "\[video\]"` 47/47 项通过（含 `e2e/analytics.spec.ts` 的 `download_error` 与静态截图拼接用例）；`npm run ios:harness:check`、`node --test scripts/agent/check-improvement-log.test.mjs`（3/3）以及 `npm run log:check -- --staged` 与 `npm run log:check -- --base origin/main --head HEAD` 均通过。当前 Linux 沙箱未安装 `ffmpeg`/`ffprobe` 与 `swift`/`xcodebuild`，相关视频门禁与原生 iOS 编译测试由 GitHub Actions CI 验证。
