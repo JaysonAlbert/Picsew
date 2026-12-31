@@ -239,8 +239,61 @@ jobs:
     - name: Build application
       run: npm run build
 
-    - name: Prepare staging directory
+    - name: Generate SHA-256 release manifest
+      run: |
+        set -euo pipefail
+        (
+          cd build
+          find . -type f | sed 's|^\./||' | LC_ALL=C sort | while IFS= read -r file; do
+            sha256sum "$file"
+          done
+        ) > SHA256SUMS
+        test -s SHA256SUMS
+
+    - name: Upload release artifact
       if: github.event_name == 'push'
+      uses: actions/upload-artifact@v4
+      with:
+        name: web-release
+        path: |
+          build/
+          SHA256SUMS
+        retention-days: 7
+        if-no-files-found: error
+
+  publish:
+    name: Attest and Deploy Release
+    needs: deploy
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+
+    steps:
+    - name: Download release artifact
+      uses: actions/download-artifact@v4
+      with:
+        name: web-release
+
+    - name: Verify release manifest before attestation
+      run: |
+        set -euo pipefail
+        test -s SHA256SUMS
+        (
+          cd build
+          sha256sum -c --strict ../SHA256SUMS
+        )
+
+    - name: Attest build provenance
+      uses: actions/attest-build-provenance@v2
+      with:
+        subject-path: |
+          SHA256SUMS
+          build/**/*
+
+    - name: Prepare staging directory
       uses: appleboy/ssh-action@master
       with:
         host: ${{ secrets.SERVER_HOST }}
@@ -253,17 +306,15 @@ jobs:
           mkdir -p /var/www/picsew/.staging
 
     - name: Upload build to staging
-      if: github.event_name == 'push'
       uses: appleboy/scp-action@master
       with:
         host: ${{ secrets.SERVER_HOST }}
         username: ${{ secrets.SERVER_USER }}
         key: ${{ secrets.SERVER_SSH_KEY }}
-        source: "build/*"
+        source: "build/*,SHA256SUMS"
         target: "/var/www/picsew/.staging"
 
     - name: Validate and atomically promote release
-      if: github.event_name == 'push'
       uses: appleboy/ssh-action@master
       with:
         host: ${{ secrets.SERVER_HOST }}
@@ -273,13 +324,27 @@ jobs:
           set -euo pipefail
           ROOT="/var/www/picsew"
           STAGE="$ROOT/.staging/build"
+          MANIFEST="$ROOT/.staging/SHA256SUMS"
           RELEASES="$ROOT/releases"
           RELEASE_DIR="$RELEASES/${{ github.sha }}-${{ github.run_id }}"
           LIVE="$ROOT/build"
           NEXT_LINK="$ROOT/.build-next"
 
+          test -f "$MANIFEST"
+          test -s "$MANIFEST"
           test -f "$STAGE/index.html"
           test -d "$STAGE/assets"
+
+          (
+            cd "$STAGE"
+            sha256sum -c --strict "$MANIFEST"
+            EXPECTED_FILES="$(awk '{ sub(/^[^ ]+ [ *]/, ""); print }' "$MANIFEST" | LC_ALL=C sort)"
+            ACTUAL_FILES="$(find . -type f | sed 's|^\./||' | LC_ALL=C sort)"
+            if [ "$EXPECTED_FILES" != "$ACTUAL_FILES" ]; then
+              echo "Staged file list does not match SHA256SUMS" >&2
+              exit 1
+            fi
+          )
 
           mkdir -p "$RELEASES"
           rm -rf "$RELEASE_DIR" "$NEXT_LINK"
@@ -309,7 +374,6 @@ jobs:
           done
 
     - name: Verify live deployment
-      if: github.event_name == 'push'
       run: |
         node --input-type=module << 'EOF'
         const siteUrl = "https://picsew.ibotcloud.top";
