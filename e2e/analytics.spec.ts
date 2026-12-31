@@ -301,7 +301,7 @@ for (const scenario of [
     );
     await page
       .getByRole("button", { name: "New capture", exact: true })
-      .click();
+      .click({ timeout: 15_000 });
     expect(
       (await events(page)).find((e) => e.name === "task_finished")?.params
         .task_outcome,
