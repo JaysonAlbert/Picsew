@@ -322,3 +322,14 @@
 
 - 实际改动 — 基于 `977a462`：`docs/web-release-integrity.md` 记录发布完整性与最小权限设计；`.github/workflows/deploy.yml` 设置顶层 `permissions: contents: read`，在 `test-and-build` 构建后生成确定性 `SHA256SUMS` 并在 push 时上传 `web-release` 产物，新增仅限 `main`/`master` push 的 `publish` job（`contents: read`、`id-token: write`、`attestations: write`）执行本地校验、`actions/attest-build-provenance@v2`、上传 `build/*,SHA256SUMS` 到 `/var/www/picsew/.staging`，并在 `Validate and atomically promote release` 切换符号链接前执行 `sha256sum -c --strict` 与精确文件集合比对；`src/lib/deploy-workflow.test.ts` 保留全部既有断言并新增权限隔离、确定性清单、溯源证明与远端校验顺序契约测试。
 - 结果与证据 — `npm run typecheck` 通过；`npm run lint` 0 错误（7 条既有 E2E 警告）；`npm run test:unit` 18 文件 90/90 通过（含 `deploy-workflow.test.ts` 8/8）；`node --test scripts/agent/check-improvement-log.test.mjs` 3/3 通过；`npm run build` 成功生成 11 个产物文件。本地复现远端脚本：两次生成的 `SHA256SUMS` 逐字节一致，干净暂存目录通过校验，截断 `vendor-*.js`、删除 `vendor-*.js`、新增 `assets/extra.js` 三类异常均以非零退出被拒绝。远端 SSH/SCP 传输与 GitHub OIDC 溯源签发需在合并至 `main` 后由真实 Actions 运行验证。
+
+## 2026-12-29 · feedback-validation-03 · 改动前
+
+- 问题与原因 — `feedback-validation`（PR #73 原编号 `feedback-validation-01`，因 PR #83 已占用 `-01`/`-02`，合入时顺延为 `-03`）。公开 Edge Function `supabase/functions/feedback/index.ts` 使用 `SUPABASE_SERVICE_ROLE_KEY` 直接写入 `public.feedback_submissions`，既无请求体大小限制也无服务端 schema 校验和 metadata 白名单，任意客户端可伪造 `id`、`created_at`、`status`、`source`、注入未知键或提交超大负载；表结构也缺少文本长度与 JSONB 体积约束。拟拆分纯 Web API 处理器并增加 32 KiB 流式体长限制、分类白名单校验、服务端系统字段赋值和数据库 `CHECK` 约束，忽略客户端传入的旧系统字段以兼容已部署前端。
+- 预期 — 合法 `bug_report`、`feature_request`、`processing_failure`（含最大长度 12000 字符 `logExcerpt`）返回 `201` 且由服务端写入 `status: "new"`、新 UUID、服务端 `created_at` 和按 `platform` 推导的 `source`；伪造字段、未知键、非法邮箱/参数返回 `400`；超过 32 KiB（含无 `Content-Length` 分块请求）返回 `413` 且不写库。既有前端单测与构建保持通过。
+- 环境 — 基线 `977a462`（合入基线 `9607a80`），Linux 沙箱 Node v22.23.5 + Vitest，验证 `npm run test:unit`、`npm run check`、`npm run build` 和 `npm run log:check`。
+
+## 2026-12-29 · feedback-validation-03 · 评估后
+
+- 实际改动 — 基于 `977a462` 并扁平化至 `9607a80`：更新 `docs/feedback-backend-contract.md` 与 `docs/supabase-feedback-setup.md` 记录 32 KiB 限制、白名单校验与服务端系统字段；新增 `supabase/functions/feedback/handler.ts` 实现 `Content-Length` 与流式 32 KiB 字节上限（`413`）、按类别白名单校验（`400`）、24 KiB metadata 限制、忽略旧客户端 `id`/`createdAt`/`status`/`source` 并由服务端生成 `id`/`created_at`/`status: "new"`/`source`；更新 `supabase/functions/feedback/index.ts` 接入新处理器；新增 `supabase/migrations/20261229000000_add_feedback_submissions_constraints.sql` 为 `message`、`app_version`、`locale`、`email`、`source`、`metadata` 添加 `CHECK` 约束；新增 `src/lib/feedback-function.test.ts` 覆盖合法提交、伪造字段、未知键、分块超限与迁移约束检查。
+- 结果与证据 — `npm run test:unit` 19 个文件 98/98 通过（含新增 12 项 Edge Function 与迁移测试），`npm run check` 零错误（7 条既有 e2e 警告），`npm run build` 成功，`node --test scripts/agent/check-improvement-log.test.mjs` 3/3 通过，`npm run log:check -- --staged` 通过。沙箱未安装 Deno CLI 与 PostgreSQL 实例，Supabase Edge Function 真实部署与数据库迁移需在目标 Supabase 项目推送时复核。
