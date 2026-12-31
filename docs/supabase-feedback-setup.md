@@ -1,6 +1,6 @@
 # Supabase Feedback Setup
 
-Last updated: 2026-03-29
+Last updated: 2026-12-29
 
 This project keeps the frontend integration intentionally simple:
 
@@ -12,9 +12,13 @@ That keeps the current implementation easy to migrate later.
 
 ## What is included in this repo
 
-- SQL migration: [20260329070000_create_feedback_submissions.sql](/Volumes/data/Projects/Picsew/supabase/migrations/20260329070000_create_feedback_submissions.sql)
-- Edge Function: [feedback/index.ts](/Volumes/data/Projects/Picsew/supabase/functions/feedback/index.ts)
-- Client contract: [feedback-backend-contract.md](/Volumes/data/Projects/Picsew/docs/feedback-backend-contract.md)
+- SQL migrations:
+  - [20260329070000_create_feedback_submissions.sql](../supabase/migrations/20260329070000_create_feedback_submissions.sql)
+  - [20261229000000_add_feedback_submissions_constraints.sql](../supabase/migrations/20261229000000_add_feedback_submissions_constraints.sql)
+- Edge Function:
+  - [feedback/index.ts](../supabase/functions/feedback/index.ts)
+  - [feedback/handler.ts](../supabase/functions/feedback/handler.ts)
+- Client contract: [feedback-backend-contract.md](./feedback-backend-contract.md)
 
 ## Recommended Supabase setup
 
