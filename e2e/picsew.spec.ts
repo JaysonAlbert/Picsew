@@ -256,7 +256,7 @@ test.describe("Picsew", () => {
       page.getByRole("heading", { name: "Create a screenshot" }),
     ).toBeVisible();
     await expect(
-      page.getByRole("heading", { name: "Choose a recording" }),
+      page.getByRole("heading", { name: "Choose media" }),
     ).toBeVisible();
     await expect(
       page.getByText("Everything is processed on your device."),

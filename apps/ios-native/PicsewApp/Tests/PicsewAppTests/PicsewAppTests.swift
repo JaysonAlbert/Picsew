@@ -226,6 +226,50 @@ func importErrorsSurfaceOnShellModel() async throws {
     #expect(model.errorMessage == "Mock import failure.")
 }
 
+@Test("shell model stitches ordered static screenshots and transitions to preview")
+@MainActor
+func shellTransitionsToPreviewForStaticImages() async throws {
+    let model = PicsewAppShellModel(
+        pipeline: MockSuccessPipeline()
+    )
+    let first = URL(fileURLWithPath: "/tmp/shot-1.png")
+    let second = URL(fileURLWithPath: "/tmp/shot-2.png")
+    let third = URL(fileURLWithPath: "/tmp/shot-3.png")
+
+    model.selectImages(urls: [first, second])
+    model.appendImages(urls: [third])
+    #expect(model.selectedImageURLs == [first, second, third])
+    #expect(model.canStartProcessing)
+
+    model.moveImage(from: 2, to: 0)
+    #expect(model.selectedImageURLs == [third, first, second])
+
+    model.removeImage(at: 1)
+    #expect(model.selectedImageURLs == [third, second])
+
+    await model.startProcessing()
+
+    #expect(model.route == .preview)
+    #expect(model.result != nil)
+    #expect(model.errorMessage == nil)
+}
+
+@Test("shell model requires at least 2 screenshots before stitching")
+@MainActor
+func shellRejectsSingleStaticImage() async {
+    let model = PicsewAppShellModel(
+        pipeline: MockSuccessPipeline()
+    )
+    model.selectImages(urls: [URL(fileURLWithPath: "/tmp/only-one.png")])
+
+    #expect(model.canStartProcessing == false)
+    await model.startProcessing()
+
+    #expect(model.route == .upload)
+    #expect(model.result == nil)
+    #expect(model.errorMessage == "Select at least 2 screenshots to stitch.")
+}
+
 private struct MockSuccessPipeline: PicsewAppPipelineRunning {
     func run(
         videoURL: URL,
@@ -244,11 +288,29 @@ private struct MockSuccessPipeline: PicsewAppPipelineRunning {
 
         return MockFixtures.makeResult()
     }
+
+    func run(
+        imageURLs: [URL],
+        onProgress: (@Sendable (PicsewAppPipelineProgress) -> Void)?
+    ) async throws -> PicsewAppPipelineResult {
+        try await run(videoURL: imageURLs[0], onProgress: onProgress)
+    }
 }
 
 private struct MockFailurePipeline: PicsewAppPipelineRunning {
     func run(
         videoURL: URL,
+        onProgress: (@Sendable (PicsewAppPipelineProgress) -> Void)?
+    ) async throws -> PicsewAppPipelineResult {
+        throw NSError(
+            domain: "PicsewAppTests",
+            code: 1,
+            userInfo: [NSLocalizedDescriptionKey: "Mock pipeline failure."]
+        )
+    }
+
+    func run(
+        imageURLs: [URL],
         onProgress: (@Sendable (PicsewAppPipelineProgress) -> Void)?
     ) async throws -> PicsewAppPipelineResult {
         throw NSError(
@@ -365,7 +427,7 @@ func emptyUploadDoesNotStartProcessing() async {
     #expect(model.result == nil)
     #expect(model.isRunning == false)
     #expect(model.canStartProcessing == false)
-    #expect(model.errorMessage == "Select a video before processing.")
+    #expect(model.errorMessage == "Select a video or at least 2 screenshots before processing.")
 }
 
 @Test("automation export failures preserve the result and surface both failures")

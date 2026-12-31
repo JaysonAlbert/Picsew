@@ -1,5 +1,9 @@
 import { loadOpenCVRuntime, type Cv } from "./opencv-runtime";
-import { runOpenCVPipeline, type FramePixels } from "./picsew-engine";
+import {
+  runOpenCVPipeline,
+  runStaticImagesPipeline,
+  type FramePixels,
+} from "./picsew-engine";
 import {
   ProcessingError,
   createAbortError,
@@ -277,6 +281,135 @@ async function handleStart(
   }
 }
 
+function requestImageFrameFromMain(
+  runId: number,
+  index: number,
+): Promise<FramePixels> {
+  if (cancelledRuns.has(runId)) {
+    return Promise.reject(createAbortError());
+  }
+  const requestId = nextRequestId++;
+  return new Promise<FramePixels>((resolve, reject) => {
+    pendingFrameRequests.set(requestId, { runId, resolve, reject });
+    post({
+      type: "request-image-frame",
+      id: runId,
+      requestId,
+      index,
+    });
+  });
+}
+
+async function handleStartImages(
+  message: Extract<MainToWorkerMessage, { type: "start-images" }>,
+) {
+  const { id, frameCount, isLikelyIOS, encodePngInWorker } = message;
+  cancelledRuns.delete(id);
+  const controller = new AbortController();
+  runAbortControllers.set(id, controller);
+
+  let stitchedPayload: {
+    rgba: Uint8ClampedArray;
+    width: number;
+    height: number;
+  } | null = null;
+
+  try {
+    const cv = await getCv();
+    post({
+      type: "log",
+      id,
+      message: `OpenCV.js runtime ready${isLikelyIOS ? " (iOS memory mode)" : ""}.`,
+    });
+    post({ type: "progress", id, progress: 10 });
+
+    const status = await runStaticImagesPipeline({
+      cv,
+      frameCount,
+      readImageFrame: (index) => requestImageFrameFromMain(id, index),
+      addLog: (logMessage) => post({ type: "log", id, message: logMessage }),
+      updateProgress: (progress) => post({ type: "progress", id, progress }),
+      onStitched: (stitchedImage) => {
+        const width = stitchedImage.cols;
+        const height = stitchedImage.rows;
+        const rgba = new Uint8ClampedArray(stitchedImage.data);
+        stitchedPayload = { rgba, width, height };
+      },
+      signal: controller.signal,
+    });
+
+    if (cancelledRuns.has(id)) {
+      post({ type: "done-images", id, status: "processing_failed" });
+      return;
+    }
+
+    if (status !== "success" || !stitchedPayload) {
+      post({
+        type: "done-images",
+        id,
+        status: status === "success" ? "empty_output" : status,
+      });
+      return;
+    }
+
+    const { rgba, width, height } = stitchedPayload as {
+      rgba: Uint8ClampedArray;
+      width: number;
+      height: number;
+    };
+
+    if (encodePngInWorker) {
+      const pngDataUrl = await tryEncodePngOffscreen(rgba, width, height);
+      if (pngDataUrl) {
+        post({
+          type: "done-images",
+          id,
+          status: "success",
+          width,
+          height,
+          pngDataUrl,
+        });
+        return;
+      }
+    }
+
+    const buffer =
+      rgba.byteOffset === 0 && rgba.byteLength === rgba.buffer.byteLength
+        ? (rgba.buffer as ArrayBuffer)
+        : (rgba.slice().buffer as ArrayBuffer);
+
+    post(
+      {
+        type: "done-images",
+        id,
+        status: "success",
+        width,
+        height,
+        rgbaBuffer: buffer,
+      },
+      [buffer],
+    );
+  } catch (error) {
+    if (
+      isAbortError(error) ||
+      cancelledRuns.has(id) ||
+      controller.signal.aborted
+    ) {
+      post({ type: "done-images", id, status: "processing_failed" });
+      return;
+    }
+    post({
+      type: "log",
+      id,
+      message: `Error processing screenshots: ${getErrorMessage(error)}`,
+    });
+    post({ type: "done-images", id, status: "processing_failed" });
+  } finally {
+    runAbortControllers.delete(id);
+    cancelledRuns.delete(id);
+  }
+}
+
 workerSelf.onmessage = (event: MessageEvent<MainToWorkerMessage>) => {
   const message = event.data;
   switch (message.type) {
@@ -285,6 +418,9 @@ workerSelf.onmessage = (event: MessageEvent<MainToWorkerMessage>) => {
       break;
     case "start":
       void handleStart(message);
+      break;
+    case "start-images":
+      void handleStartImages(message);
       break;
     case "frame-response": {
       const pending = pendingFrameRequests.get(message.requestId);

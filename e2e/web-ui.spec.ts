@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
+import { deflateSync } from "node:zlib";
 
 // Exercise the real UI and export lifecycle independently of codec availability.
 // Real processing is covered separately by the existing [video] scenarios.
@@ -61,6 +62,9 @@ async function prepareJourney(page: Page) {
         }
         progress(100);
         return "success";
+      }
+      export async function processImages(files, log, canvas, progress) {
+        return processVideo(null, log, canvas, progress);
       }`,
     }),
   );
@@ -209,7 +213,7 @@ test("onboarding keeps keyboard focus in the dialog and returns it to import", a
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
   await expect(
-    page.getByRole("button", { name: "Choose video" }),
+    page.getByRole("button", { name: "Choose files" }),
   ).toBeFocused();
 });
 
@@ -230,7 +234,7 @@ test("OpenCV is not requested on initial mount and loads once on video selection
     exact: true,
   });
   await expect(
-    page.getByRole("button", { name: "Choose video" }),
+    page.getByRole("button", { name: "Choose files" }),
   ).toBeVisible();
   await expect(create).toBeDisabled();
   await expect(page.getByRole("alert")).toHaveCount(0);
@@ -715,6 +719,204 @@ test("precision studio fixes feedback buttons, anchored menu, theme toggle, and 
   await expect
     .poll(async () => (await image.boundingBox())!.width)
     .toBeCloseTo(fitted!.width, 0);
+});
+
+function crc32(buf: Buffer): number {
+  let crc = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) {
+    crc ^= buf[i]!;
+    for (let j = 0; j < 8; j++) {
+      crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+    }
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function pngChunk(type: string, data: Buffer): Buffer {
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(data.length, 0);
+  const typeBuf = Buffer.from(type, "ascii");
+  const crcBuf = Buffer.alloc(4);
+  crcBuf.writeUInt32BE(crc32(Buffer.concat([typeBuf, data])), 0);
+  return Buffer.concat([length, typeBuf, data, crcBuf]);
+}
+
+function encodePngRgba(
+  width: number,
+  height: number,
+  rgba: Uint8Array,
+): Buffer {
+  const raw = Buffer.alloc(height * (1 + width * 4));
+  for (let y = 0; y < height; y++) {
+    const rowStart = y * (1 + width * 4);
+    raw[rowStart] = 0; // filter type None
+    raw.set(rgba.subarray(y * width * 4, (y + 1) * width * 4), rowStart + 1);
+  }
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 6; // RGBA
+  ihdr[10] = 0;
+  ihdr[11] = 0;
+  ihdr[12] = 0;
+  const sig = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  return Buffer.concat([
+    sig,
+    pngChunk("IHDR", ihdr),
+    pngChunk("IDAT", deflateSync(raw)),
+    pngChunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+function makeOverlappingScreenshotPngs(
+  width: number,
+  height: number,
+  scrollOffsets: number[],
+): Buffer[] {
+  const headerHeight = 36;
+  const footerHeight = 36;
+  const bandHeight = height - headerHeight - footerHeight;
+  const maxOffset = Math.max(...scrollOffsets, 0);
+  const contentHeight = bandHeight + maxOffset + 40;
+  const content = new Uint8Array(width * contentHeight * 4);
+
+  for (let y = 0; y < contentHeight; y++) {
+    const band = Math.floor(y / 16);
+    const isRule = y % 16 < 2;
+    const isStripe = y % 32 < 8;
+    for (let x = 0; x < width; x++) {
+      const idx = (y * width + x) * 4;
+      const hash = ((x * 37 + y * 97 + band * 53) ^ (x * y)) & 255;
+      const block = (x + band * 19) % 44 < 20;
+      content[idx] = Math.min(
+        255,
+        isRule
+          ? 30
+          : isStripe && block
+            ? 45 + ((band * 41) % 175)
+            : 185 + (hash % 65),
+      );
+      content[idx + 1] = Math.min(
+        255,
+        isRule ? 64 : block ? 60 + ((y * 3 + x) % 165) : 195 + (hash % 55),
+      );
+      content[idx + 2] = Math.min(
+        255,
+        isRule ? 110 : ((band * 73 + x * 5) % 210) + (isStripe ? 25 : 0),
+      );
+      content[idx + 3] = 255;
+    }
+  }
+
+  return scrollOffsets.map((offset) => {
+    const frame = new Uint8Array(width * height * 4);
+    for (let y = 0; y < headerHeight; y++) {
+      for (let x = 0; x < width; x++) {
+        const idx = (y * width + x) * 4;
+        frame[idx] = 18;
+        frame[idx + 1] = 104;
+        frame[idx + 2] = 98;
+        frame[idx + 3] = 255;
+      }
+    }
+    for (let y = 0; y < bandHeight; y++) {
+      const src = (offset + y) * width * 4;
+      const dst = (headerHeight + y) * width * 4;
+      frame.set(content.subarray(src, src + width * 4), dst);
+    }
+    for (let y = height - footerHeight; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const idx = (y * width + x) * 4;
+        frame[idx] = 28;
+        frame[idx + 1] = 32;
+        frame[idx + 2] = 40;
+        frame[idx + 3] = 255;
+      }
+    }
+    return encodePngRgba(width, height, frame);
+  });
+}
+
+test("static screenshots: select, reorder, recover from width mismatch, and stitch", async ({
+  page,
+}, testInfo) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("picsew:onboarding-seen:v1", "1");
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+
+  const [shot1, shot2, shot3] = makeOverlappingScreenshotPngs(
+    180,
+    320,
+    [0, 80, 160],
+  );
+  const [mismatched] = makeOverlappingScreenshotPngs(140, 260, [0]);
+
+  await page.locator('input[type="file"]').setInputFiles([
+    { name: "shot-1.png", mimeType: "image/png", buffer: shot1! },
+    { name: "shot-2.png", mimeType: "image/png", buffer: shot2! },
+    { name: "shot-3.png", mimeType: "image/png", buffer: shot3! },
+  ]);
+
+  await expect(page.getByTestId("screenshot-strip")).toBeVisible();
+  await expect(page.getByText("3 screenshots selected")).toBeVisible();
+
+  const create = page.getByRole("button", {
+    name: "Create screenshot",
+    exact: true,
+  });
+  await expect(create).toBeEnabled();
+  await page.screenshot({
+    path: testInfo.outputPath("screenshots-upload-desktop.png"),
+  });
+
+  // Reorder first screenshot later and then back
+  await page
+    .getByRole("button", { name: "Move screenshot 1 later", exact: true })
+    .click();
+  await expect(
+    page.getByTestId("screenshot-item-0").locator("img"),
+  ).toHaveAttribute("alt", "shot-2.png");
+  await page
+    .getByRole("button", { name: "Move screenshot 2 earlier", exact: true })
+    .click();
+  await expect(
+    page.getByTestId("screenshot-item-0").locator("img"),
+  ).toHaveAttribute("alt", "shot-1.png");
+
+  // Append a mismatched-width screenshot and verify inline error + recovery
+  await page.getByTestId("add-more-screenshots").click();
+  await page
+    .locator('input[type="file"]')
+    .setInputFiles([
+      { name: "wrong-width.png", mimeType: "image/png", buffer: mismatched! },
+    ]);
+  await expect(page.getByRole("alert")).toContainText(
+    "Screenshots must have the same width",
+  );
+  await expect(create).toBeDisabled();
+
+  // Remove the mismatched 4th screenshot -> recovers cleanly
+  await page
+    .getByRole("button", { name: "Remove screenshot 4", exact: true })
+    .click();
+  await expect(page.getByText("3 screenshots selected")).toBeVisible();
+  await expect(create).toBeEnabled();
+
+  // Stitch the 3 screenshots with real OpenCV.js
+  await create.click();
+  await expect(
+    page.getByRole("heading", { name: "Your screenshot" }),
+  ).toBeVisible({ timeout: 60_000 });
+  const previewImg = page.getByRole("img", {
+    name: "Generated long screenshot",
+  });
+  await expect(previewImg).toBeVisible();
+  await page.screenshot({
+    path: testInfo.outputPath("screenshots-preview.png"),
+  });
 });
 
 test("unified export sheet exports JPG slices ZIP and paginated A4 PDF", async ({

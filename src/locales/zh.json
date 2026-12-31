@@ -54,7 +54,7 @@
     "routes": {
       "upload": {
         "title": "创建长截图",
-        "subtitle": "把滚动录屏变成一张完整长图。"
+        "subtitle": "把一段滚动录屏或多张重叠截图拼成一张长图。"
       },
       "processing": {
         "title": "正在生成",
@@ -163,19 +163,19 @@
   },
   "upload": {
     "title": "上传录屏视频",
-    "heroTitle": "选择一段录屏",
-    "heroDescription": "导入一段包含滚动内容的录屏，生成一张完整长截图。",
-    "dragDrop": "拖入录屏视频，或点击选择",
-    "dragDropActive": "松开即可导入录屏",
-    "pasteHint": "支持拖拽文件或 Ctrl/⌘+V 粘贴",
-    "supportFormat": "选择浏览器可播放的 MP4 或 MOV 视频。",
+    "heroTitle": "选择录屏或截图",
+    "heroDescription": "导入一段滚动录屏或多张重叠截图，生成一张完整长截图。",
+    "dragDrop": "拖入录屏或截图，或点击选择",
+    "dragDropActive": "松开即可导入文件",
+    "pasteHint": "支持拖拽文件或 Ctrl/⌘+V 粘贴录屏或截图",
+    "supportFormat": "支持 MP4/MOV 录屏，或 PNG/JPEG/WebP 截图。",
     "localProcessingHint": "所有处理都在你的设备上完成。",
     "desktopOverview": {
       "eyebrow": "本地无缝拼接 · 原画导出",
-      "step1Title": "导入滚动录屏",
-      "step1Desc": "拖拽、粘贴或选择任意包含滚动内容的录屏。",
+      "step1Title": "导入录屏或截图",
+      "step1Desc": "拖拽、粘贴或选择一段滚动录屏，或多张重叠截图。",
       "step2Title": "智能识别去重",
-      "step2Desc": "在本地自动识别滚动区域并避开悬浮栏，无缝对齐。",
+      "step2Desc": "在本地自动识别重叠内容并避开固定栏，无缝对齐。",
       "step3Title": "高清预览与保存",
       "step3Desc": "支持 1×/2× 缩放检查，一键复制或保存原分辨率 PNG。"
     },
@@ -195,8 +195,8 @@
     "reloadPage": "重新加载页面",
     "errors": {
       "recording": "请选择另一段浏览器可以播放的录屏。",
-      "engine": "截图引擎加载失败。请重新加载页面，再选择录屏。",
-      "generation": "无法生成长截图。请重试，或换一段录屏。",
+      "engine": "截图引擎加载失败。请重新加载页面，再重新选择文件。",
+      "generation": "无法生成长截图。请重试，或更换文件。",
       "reportIssue": "反馈问题",
       "causes": {
         "insufficient_frames": {
@@ -231,7 +231,32 @@
         "conflicting_trajectory": "跨帧滚动位移不一致。请保持单向匀速滚动并重录。",
         "seam_verification_failed": "原分辨率接缝校验未通过。请放慢滚动速度后重试。",
         "output_too_large": "生成的长截图超出浏览器画布上限，请将录屏分段处理。"
-      }
+      },
+      "unsupportedFiles": "已跳过不支持的文件。请使用 MP4/MOV 录屏或 PNG、JPEG、WebP 截图。",
+      "mixedMedia": "请单独选择一段滚动录屏，或多张静态截图，不要混合导入。",
+      "tooFewImages": "请至少选择 2 张截图进行拼接。",
+      "tooManyImages": "单次最多拼接 {{max}} 张截图，超出的文件已跳过。",
+      "mismatchedWidths": "所有截图的宽度必须一致，请移除或替换标出的图片。",
+      "unreadableImages": "部分截图无法打开，请移除后再继续。",
+      "unreliableOverlap": "相邻截图缺少足够的重叠内容，请检查顺序或补充中间截图。"
+    },
+    "screenshots": {
+      "selectedCount_one": "已选择 {{count}} 张截图",
+      "selectedCount_other": "已选择 {{count}} 张截图",
+      "formatCount_one": "{{count}} 张 {{format}} 图片",
+      "formatCount_other": "{{count}} 张 {{format}} 图片",
+      "imageCount_one": "{{count}} 张图片",
+      "imageCount_other": "{{count}} 张图片",
+      "checkingTitle": "正在检查截图",
+      "needsAttentionTitle": "请检查截图",
+      "addMore": "继续添加",
+      "replaceFiles": "更换文件",
+      "removeItem": "移除第 {{index}} 张截图",
+      "moveEarlier": "将第 {{index}} 张截图前移",
+      "moveLater": "将第 {{index}} 张截图后移",
+      "widthMismatchBadge": "宽度不一致",
+      "unreadableBadge": "无法打开",
+      "dragToReorder": "拖拽调整第 {{index}} 张截图顺序"
     },
     "loadingResources": "准备中…",
     "instructions": {
@@ -242,12 +267,12 @@
       "step4": "支持预览和下载保存"
     },
     "readyTitle": "准备就绪",
-    "chooseVideo": "选择视频",
+    "chooseVideo": "选择文件",
     "replaceVideo": "更换视频",
     "clearSelection": "清除选择",
     "previewVideo": "查看录屏",
     "chips": {
-      "format": "MP4 / MOV",
+      "format": "MP4 / MOV · PNG / JPG",
       "dragDrop": "拖拽导入",
       "paste": "Ctrl / ⌘ + V 粘贴"
     }

@@ -69,8 +69,12 @@ public enum PicsewStitchingFailureMapper {
             }
         case let error as PicsewMediaError:
             switch error {
-            case .missingVideoTrack, .invalidImageContext, .failedToReadFrame, .invalidFrameIndex:
+            case .missingVideoTrack, .invalidImageContext, .failedToReadFrame, .invalidFrameIndex, .unsupportedImage:
                 return .mediaDecodeFailed
+            case .tooFewImages:
+                return .insufficientFrames
+            case .tooManyImages, .mismatchedImageDimensions:
+                return .unexpectedStitchingFailure
             }
         default:
             return .unexpectedStitchingFailure

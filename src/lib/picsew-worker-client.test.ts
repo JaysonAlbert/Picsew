@@ -3,6 +3,7 @@ import {
   __setWorkerFactoryForTests,
   cancelWorkerRun,
   initWorkerOpenCV,
+  runWorkerImagesPipeline,
   runWorkerPipeline,
 } from "./picsew-worker-client";
 import type {
@@ -366,6 +367,139 @@ describe("picsew-worker-client", () => {
         algorithm: "v1",
         isLikelyIOS: false,
         readFrame: async () => ({
+          width: 10,
+          height: 10,
+          buffer: new ArrayBuffer(400),
+        }),
+        addLog: () => {},
+        updateProgress: () => {},
+        signal: controller.signal,
+      }),
+    ).rejects.toMatchObject({ name: "AbortError" });
+
+    expect(mockWorker.posted.some((p) => p.message.type === "cancel")).toBe(
+      true,
+    );
+  });
+
+  it("streams image frames for static screenshot stitching and returns encoded PNG dimensions", async () => {
+    const mockWorker = new MockWorker();
+    const logs: string[] = [];
+    const progress: number[] = [];
+    const requestedIndices: number[] = [];
+
+    mockWorker.onPostMessage = (msg) => {
+      if (msg.type === "init") {
+        queueMicrotask(() => mockWorker.emit({ type: "init-ok", id: msg.id }));
+      } else if (msg.type === "start-images") {
+        queueMicrotask(() => {
+          mockWorker.emit({ type: "log", id: msg.id, message: "ready" });
+          mockWorker.emit({ type: "progress", id: msg.id, progress: 25 });
+          mockWorker.emit({
+            type: "request-image-frame",
+            id: msg.id,
+            requestId: 11,
+            index: 0,
+          });
+        });
+      } else if (msg.type === "frame-response") {
+        const startMsg = mockWorker.posted.find(
+          (
+            p,
+          ): p is {
+            message: Extract<MainToWorkerMessage, { type: "start-images" }>;
+          } => p.message.type === "start-images",
+        )!;
+        queueMicrotask(() => {
+          mockWorker.emit({
+            type: "done-images",
+            id: startMsg.message.id,
+            status: "success",
+            width: 320,
+            height: 960,
+            pngDataUrl: "data:image/png;base64,ZmFrZQ==",
+          });
+        });
+      }
+    };
+    __setWorkerFactoryForTests(() => mockWorker as unknown as Worker);
+
+    const result = await runWorkerImagesPipeline({
+      frameCount: 2,
+      isLikelyIOS: false,
+      readImageFrame: async (index) => {
+        requestedIndices.push(index);
+        return {
+          width: 320,
+          height: 600,
+          buffer: new ArrayBuffer(320 * 600 * 4),
+        };
+      },
+      addLog: (msg) => logs.push(msg),
+      updateProgress: (value) => progress.push(value),
+    });
+
+    expect(requestedIndices).toEqual([0]);
+    expect(logs).toEqual(["ready"]);
+    expect(progress).toEqual([25]);
+    expect(result).toEqual({
+      status: "success",
+      width: 320,
+      height: 960,
+      pngDataUrl: "data:image/png;base64,ZmFrZQ==",
+    });
+  });
+
+  it("propagates non-success static image stitching statuses such as unreliable_overlap", async () => {
+    const mockWorker = new MockWorker();
+    mockWorker.onPostMessage = (msg) => {
+      if (msg.type === "init") {
+        queueMicrotask(() => mockWorker.emit({ type: "init-ok", id: msg.id }));
+      } else if (msg.type === "start-images") {
+        queueMicrotask(() => {
+          mockWorker.emit({
+            type: "done-images",
+            id: msg.id,
+            status: "unreliable_overlap",
+          });
+        });
+      }
+    };
+    __setWorkerFactoryForTests(() => mockWorker as unknown as Worker);
+
+    const result = await runWorkerImagesPipeline({
+      frameCount: 2,
+      isLikelyIOS: false,
+      readImageFrame: async () => ({
+        width: 100,
+        height: 100,
+        buffer: new ArrayBuffer(100 * 100 * 4),
+      }),
+      addLog: () => {},
+      updateProgress: () => {},
+    });
+
+    expect(result).toEqual({ status: "unreliable_overlap" });
+  });
+
+  it("aborts an active static image worker run with AbortError when signal aborts", async () => {
+    const mockWorker = new MockWorker();
+    const controller = new AbortController();
+
+    mockWorker.onPostMessage = (msg) => {
+      if (msg.type === "init") {
+        queueMicrotask(() => mockWorker.emit({ type: "init-ok", id: msg.id }));
+      } else if (msg.type === "start-images") {
+        queueMicrotask(() => controller.abort());
+      }
+    };
+    __setWorkerFactoryForTests(() => mockWorker as unknown as Worker);
+
+    await expect(
+      runWorkerImagesPipeline({
+        frameCount: 3,
+        isLikelyIOS: false,
+        readImageFrame: async () => ({
           width: 10,
           height: 10,
           buffer: new ArrayBuffer(400),

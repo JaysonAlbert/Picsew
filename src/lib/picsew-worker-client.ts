@@ -5,6 +5,7 @@ import {
 } from "./picsew-utils";
 import type {
   MainToWorkerMessage,
+  ProcessImagesResult,
   ProcessVideoResult,
   StitchAlgorithm,
   VideoInfo,
@@ -21,21 +22,41 @@ export interface WorkerRunResult {
   pngDataUrl?: string;
 }
 
+export interface WorkerImagesRunResult {
+  status: ProcessImagesResult;
+  width?: number;
+  height?: number;
+  rgbaBuffer?: ArrayBuffer;
+  pngDataUrl?: string;
+}
+
 export type WorkerFactory = () => Worker;
 
-interface ActiveRun {
+interface BaseActiveRun {
   id: number;
-  readFrame: (
-    time: number,
-    width: number,
-    height: number,
-  ) => Promise<{ width: number; height: number; buffer: ArrayBuffer }>;
   addLog: (message: string) => void;
   updateProgress: (progress: number) => void;
-  resolve: (result: WorkerRunResult) => void;
   reject: (error: Error) => void;
   cleanup?: () => void;
 }
+
+type ActiveRun =
+  | (BaseActiveRun & {
+      kind: "video";
+      readFrame: (
+        time: number,
+        width: number,
+        height: number,
+      ) => Promise<{ width: number; height: number; buffer: ArrayBuffer }>;
+      resolve: (result: WorkerRunResult) => void;
+    })
+  | (BaseActiveRun & {
+      kind: "images";
+      readImageFrame: (
+        index: number,
+      ) => Promise<{ width: number; height: number; buffer: ArrayBuffer }>;
+      resolve: (result: WorkerImagesRunResult) => void;
+    });
 
 const defaultWorkerFactory: WorkerFactory = () =>
   new Worker(new URL("./picsew.worker.ts", import.meta.url), {
@@ -74,8 +95,13 @@ function resetWorker(reason?: string) {
     const run = activeRun;
     activeRun = null;
     run.cleanup?.();
-    run.addLog(`Error processing video: ${error.message}`);
-    run.resolve({ status: "unexpected_stitching_failure" });
+    if (run.kind === "video") {
+      run.addLog(`Error processing video: ${error.message}`);
+      run.resolve({ status: "unexpected_stitching_failure" });
+    } else {
+      run.addLog(`Error processing screenshots: ${error.message}`);
+      run.resolve({ status: "processing_failed" });
+    }
   }
 }
 
@@ -125,7 +151,7 @@ function handleWorkerMessage(event: MessageEvent<WorkerToMainMessage>) {
     case "request-frame": {
       const run = activeRun;
       const worker = workerInstance;
-      if (!run || run.id !== message.id || !worker) {
+      if (!run || run.id !== message.id || run.kind !== "video" || !worker) {
         if (worker) {
           postToWorker(worker, {
             type: "frame-error",
@@ -163,14 +189,78 @@ function handleWorkerMessage(event: MessageEvent<WorkerToMainMessage>) {
         });
       break;
     }
+    case "request-image-frame": {
+      const run = activeRun;
+      const worker = workerInstance;
+      if (!run || run.id !== message.id || run.kind !== "images" || !worker) {
+        if (worker) {
+          postToWorker(worker, {
+            type: "frame-error",
+            requestId: message.requestId,
+            message: "No active image processing run.",
+          });
+        }
+        return;
+      }
+      void run
+        .readImageFrame(message.index)
+        .then(({ width, height, buffer }) => {
+          if (workerInstance !== worker) return;
+          postToWorker(
+            worker,
+            {
+              type: "frame-response",
+              requestId: message.requestId,
+              width,
+              height,
+              buffer,
+            },
+            [buffer],
+          );
+        })
+        .catch((error: unknown) => {
+          if (workerInstance !== worker) return;
+          postToWorker(worker, {
+            type: "frame-error",
+            requestId: message.requestId,
+            message: error instanceof Error ? error.message : String(error),
+            failureCode:
+              error instanceof StitchingError ? error.code : undefined,
+          });
+        });
+      break;
+    }
     case "done": {
-      if (activeRun && activeRun.id === message.id) {
+      if (
+        activeRun &&
+        activeRun.id === message.id &&
+        activeRun.kind === "video"
+      ) {
         const run = activeRun;
         activeRun = null;
         run.cleanup?.();
         run.resolve({
           status: message.status,
           failureReason: message.failureReason,
+          width: message.width,
+          height: message.height,
+          rgbaBuffer: message.rgbaBuffer,
+          pngDataUrl: message.pngDataUrl,
+        });
+      }
+      break;
+    }
+    case "done-images": {
+      if (
+        activeRun &&
+        activeRun.id === message.id &&
+        activeRun.kind === "images"
+      ) {
+        const run = activeRun;
+        activeRun = null;
+        run.cleanup?.();
+        run.resolve({
+          status: message.status,
           width: message.width,
           height: message.height,
           rgbaBuffer: message.rgbaBuffer,
@@ -222,7 +312,11 @@ export async function runWorkerPipeline(options: {
   algorithm: StitchAlgorithm;
   isLikelyIOS: boolean;
   encodePngInWorker?: boolean;
-  readFrame: ActiveRun["readFrame"];
+  readFrame: (
+    time: number,
+    width: number,
+    height: number,
+  ) => Promise<{ width: number; height: number; buffer: ArrayBuffer }>;
   addLog: (message: string) => void;
   updateProgress: (progress: number) => void;
   signal?: AbortSignal;
@@ -259,6 +353,7 @@ export async function runWorkerPipeline(options: {
     signal?.addEventListener("abort", onAbort, { once: true });
 
     activeRun = {
+      kind: "video",
       id,
       readFrame: options.readFrame,
       addLog: options.addLog,
@@ -278,6 +373,68 @@ export async function runWorkerPipeline(options: {
   });
 }
 
+export async function runWorkerImagesPipeline(options: {
+  frameCount: number;
+  isLikelyIOS: boolean;
+  encodePngInWorker?: boolean;
+  readImageFrame: (
+    index: number,
+  ) => Promise<{ width: number; height: number; buffer: ArrayBuffer }>;
+  addLog: (message: string) => void;
+  updateProgress: (progress: number) => void;
+  signal?: AbortSignal;
+}): Promise<WorkerImagesRunResult> {
+  throwIfAborted(options.signal);
+  await initWorkerOpenCV();
+  throwIfAborted(options.signal);
+  const worker = getOrCreateWorker();
+
+  if (activeRun) {
+    cancelWorkerRun();
+  }
+
+  const id = nextMessageId++;
+  return new Promise<WorkerImagesRunResult>((resolve, reject) => {
+    const signal = options.signal;
+    const onAbort = () => {
+      if (activeRun && activeRun.id === id) {
+        activeRun = null;
+        cleanup();
+        if (workerInstance) {
+          postToWorker(workerInstance, { type: "cancel", id });
+        }
+        reject(createAbortError());
+      }
+    };
+    const cleanup = () => {
+      signal?.removeEventListener("abort", onAbort);
+    };
+    if (signal?.aborted) {
+      reject(createAbortError());
+      return;
+    }
+    signal?.addEventListener("abort", onAbort, { once: true });
+
+    activeRun = {
+      kind: "images",
+      id,
+      readImageFrame: options.readImageFrame,
+      addLog: options.addLog,
+      updateProgress: options.updateProgress,
+      resolve,
+      reject,
+      cleanup,
+    };
+    postToWorker(worker, {
+      type: "start-images",
+      id,
+      frameCount: options.frameCount,
+      isLikelyIOS: options.isLikelyIOS,
+      encodePngInWorker: options.encodePngInWorker ?? true,
+    });
+  });
+}
+
 export function cancelWorkerRun(): void {
   if (!activeRun) return;
   const run = activeRun;
@@ -286,7 +443,11 @@ export function cancelWorkerRun(): void {
   if (workerInstance) {
     postToWorker(workerInstance, { type: "cancel", id: run.id });
   }
-  run.resolve({ status: "unexpected_stitching_failure" });
+  if (run.kind === "video") {
+    run.resolve({ status: "unexpected_stitching_failure" });
+  } else {
+    run.resolve({ status: "processing_failed" });
+  }
 }
 
 /** Test-only hooks for injecting mock Workers and resetting singleton state. */

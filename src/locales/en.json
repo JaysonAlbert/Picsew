@@ -54,7 +54,7 @@
     "routes": {
       "upload": {
         "title": "Create a screenshot",
-        "subtitle": "Turn a scrolling recording into one long image."
+        "subtitle": "Turn a scrolling recording or overlapping screenshots into one long image."
       },
       "processing": {
         "title": "Creating screenshot",
@@ -163,19 +163,19 @@
   },
   "upload": {
     "title": "Upload Screen Recording",
-    "heroTitle": "Choose a recording",
-    "heroDescription": "Import a scrolling screen recording to generate one long image.",
-    "dragDrop": "Drop a recording here or choose a video",
-    "dragDropActive": "Release to import recording",
-    "pasteHint": "Drag & drop, or paste a video",
-    "supportFormat": "Use a playable MP4 or MOV.",
+    "heroTitle": "Choose media",
+    "heroDescription": "Import a scrolling screen recording or overlapping screenshots to generate one long image.",
+    "dragDrop": "Drop a recording or screenshots here",
+    "dragDropActive": "Release to import media",
+    "pasteHint": "Drag & drop, or paste a video or screenshots",
+    "supportFormat": "Use a playable MP4/MOV or overlapping PNG/JPEG/WebP screenshots.",
     "localProcessingHint": "Everything is processed on your device.",
     "desktopOverview": {
       "eyebrow": "Local stitching · Full resolution",
-      "step1Title": "Import recording",
-      "step1Desc": "Drop, paste, or pick any scrolling screen video.",
-      "step2Title": "Smart frame stitching",
-      "step2Desc": "Detects scroll motion and removes static overlays on-device.",
+      "step1Title": "Import media",
+      "step1Desc": "Drop, paste, or pick a scrolling video or multiple screenshots.",
+      "step2Title": "Smart stitching",
+      "step2Desc": "Detects overlapping content and removes static bars on-device.",
       "step3Title": "Review & export",
       "step3Desc": "Inspect at 1×/2× zoom, copy to clipboard, or save original PNG."
     },
@@ -195,8 +195,8 @@
     "reloadPage": "Reload page",
     "errors": {
       "recording": "Choose another recording your browser can play.",
-      "engine": "Couldn’t load the screenshot engine. Reload the page, then choose your recording again.",
-      "generation": "Couldn’t create a screenshot. Try again or choose another recording.",
+      "engine": "Couldn’t load the screenshot engine. Reload the page, then choose your files again.",
+      "generation": "Couldn’t create a screenshot. Try again or choose another file.",
       "reportIssue": "Report issue",
       "causes": {
         "insufficient_frames": {
@@ -231,7 +231,32 @@
         "conflicting_trajectory": "Movement across frames was inconsistent. Record a steady scroll in one direction.",
         "seam_verification_failed": "A seam couldn’t be verified at full resolution. Try scrolling more slowly and record again.",
         "output_too_large": "This screenshot exceeds browser size limits. Split the recording into shorter clips."
-      }
+      },
+      "unsupportedFiles": "Unsupported files were skipped. Use MP4/MOV video or PNG, JPEG, and WebP screenshots.",
+      "mixedMedia": "Choose either one scrolling video or multiple screenshots, not both together.",
+      "tooFewImages": "Select at least 2 screenshots to stitch.",
+      "tooManyImages": "Up to {{max}} screenshots can be stitched at once. Extra files were skipped.",
+      "mismatchedWidths": "Screenshots must have the same width. Remove or replace highlighted images.",
+      "unreadableImages": "One or more screenshots couldn’t be opened. Remove them to continue.",
+      "unreliableOverlap": "Adjacent screenshots don’t have enough matching overlap. Check their order or add an in-between screenshot."
+    },
+    "screenshots": {
+      "selectedCount_one": "{{count}} screenshot selected",
+      "selectedCount_other": "{{count}} screenshots selected",
+      "formatCount_one": "{{count}} {{format}} image",
+      "formatCount_other": "{{count}} {{format}} images",
+      "imageCount_one": "{{count}} image",
+      "imageCount_other": "{{count}} images",
+      "checkingTitle": "Checking screenshots",
+      "needsAttentionTitle": "Check screenshots",
+      "addMore": "Add more",
+      "replaceFiles": "Replace files",
+      "removeItem": "Remove screenshot {{index}}",
+      "moveEarlier": "Move screenshot {{index}} earlier",
+      "moveLater": "Move screenshot {{index}} later",
+      "widthMismatchBadge": "Different width",
+      "unreadableBadge": "Can’t open",
+      "dragToReorder": "Drag to reorder screenshot {{index}}"
     },
     "loadingResources": "Preparing…",
     "instructions": {
@@ -242,12 +267,12 @@
       "step4": "Support preview and download"
     },
     "readyTitle": "Ready to create",
-    "chooseVideo": "Choose video",
+    "chooseVideo": "Choose files",
     "replaceVideo": "Replace video",
     "clearSelection": "Clear selection",
     "previewVideo": "Preview recording",
     "chips": {
-      "format": "MP4 / MOV",
+      "format": "MP4 / MOV · PNG / JPG",
       "dragDrop": "Drag & drop",
       "paste": "Ctrl / ⌘ + V paste"
     }

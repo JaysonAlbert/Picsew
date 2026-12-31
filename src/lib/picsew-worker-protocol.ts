@@ -8,6 +8,14 @@ export type { ProcessVideoResult, StitchingFailureCode };
 
 export type StitchAlgorithm = "v1" | "v2";
 
+export type ProcessImagesResult =
+  | "success"
+  | "too_few_images"
+  | "mismatched_dimensions"
+  | "unreliable_overlap"
+  | "empty_output"
+  | "processing_failed";
+
 export interface VideoInfo {
   duration: number;
   width: number;
@@ -21,6 +29,13 @@ export type MainToWorkerMessage =
       id: number;
       videoInfo: VideoInfo;
       algorithm: StitchAlgorithm;
+      isLikelyIOS: boolean;
+      encodePngInWorker: boolean;
+    }
+  | {
+      type: "start-images";
+      id: number;
+      frameCount: number;
       isLikelyIOS: boolean;
       encodePngInWorker: boolean;
     }
@@ -53,10 +68,25 @@ export type WorkerToMainMessage =
       height: number;
     }
   | {
+      type: "request-image-frame";
+      id: number;
+      requestId: number;
+      index: number;
+    }
+  | {
       type: "done";
       id: number;
       status: ProcessVideoResult;
       failureReason?: ProcessingFailureReason;
+      width?: number;
+      height?: number;
+      rgbaBuffer?: ArrayBuffer;
+      pngDataUrl?: string;
+    }
+  | {
+      type: "done-images";
+      id: number;
+      status: ProcessImagesResult;
       width?: number;
       height?: number;
       rgbaBuffer?: ArrayBuffer;
