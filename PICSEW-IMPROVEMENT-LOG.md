@@ -300,3 +300,14 @@
 
 - 实际改动 — 基于 `977a462`。新增 `docs/features/preview-accessible-names.md` 记录无障碍问题与方案。更新 `src/locales/en.json` 中 `preview.actions.zoomIn` 为 `1×, zoom to 2×`、`preview.actions.zoomOut` 为 `2×, fit width`（保留 `startOver` 为 `New capture`）。更新 `src/locales/zh.json` 中 `preview.actions.startOver` 为 `新建长截图`、`preview.actions.zoomIn` 为 `1×，放大到 2×`、`preview.actions.zoomOut` 为 `2×，适应宽度`。在 `src/components/PreviewView.test.tsx` 增加中英文可见标签与可访问名称一致性单测。在 `e2e/web-ui.spec.ts` 更新缩放按钮精确可访问名称选择器。确认 `src/components/PreviewView.tsx` 绑定与 `aria-pressed` 保持不变。
 - 结果与证据 — `npm run check` 零错误（7 条原有警告），`npm run test:unit` 18 文件 87 项通过，`npm run build` 成功，`node --test scripts/agent/check-improvement-log.test.mjs` 3/3 通过。使用本机预装 Chrome 运行 `e2e/web-ui.spec.ts` 与 `e2e/analytics.spec.ts` 27/27 通过；实机浏览器脚本验证 `en-US` 与 `zh-CN` 下 `.product-new-capture` 与 `.product-zoom-toggle`（`1×`/`2×` 状态及 `aria-pressed`）均以可见文本开头且视觉布局无变化。沙盒缺少 Playwright 默认 `chromium_headless_shell-1161` 与 WebKit 对应版本及本地私有视频样本，故未在沙盒执行 `npm run test:video:gate`，需依赖 CI/本地完整视频门禁验证（本次改动仅涉及多语言文案与测试，未触及拼接算法）。
+
+## 2026-12-29 · web-doc-lang-sync-01 · 改动前
+
+- 问题与原因 — `web-doc-lang-sync`。`index.html` 固定 `lang="en"`，`src/i18n.ts` 初始化 `i18next` 与 `LanguageDetector` 后未在启动或 `languageChanged` 时同步 `document.documentElement.lang`（WCAG 2.2 SC 3.1.1 / H57）；`src/components/LanguageSwitcher.tsx` 渲染的异语言文案（`"中文"`、`"English"`、`"切换到中文"`、`"Switch to English"`）缺少 `lang` 属性（WCAG 2.2 SC 3.1.2 / H58）。详见 `docs/features/web-document-lang-sync.md`。拟在 `src/i18n.ts` 归一化语言并安全同步 `<html lang>`，在 `LanguageSwitcher` 为可见与 `sr-only` 标签添加 `lang={targetLang}`，避免修改 `SEO.tsx` 的 `Helmet` `htmlAttributes` 以免互相覆盖。
+- 预期 — 启动及切换 `en`/`zh`、区域标签（`zh-CN`/`en-US`）和不支持语言（`fr-FR` 回退 `en`）时，`document.documentElement.lang` 始终与渲染文案一致；无 DOM 环境下不抛错；`LanguageSwitcher` 在 `showLabel` 两种模式下均正确标注 `lang` 与 `title`；视觉布局与翻译文案保持不变。
+- 环境 — 基线 `977a462`，Node/Vitest 单元测试、TypeScript 类型检查、ESLint、Vite 构建与无头浏览器验证。
+
+## 2026-12-29 · web-doc-lang-sync-01 · 评估后
+
+- 实际改动 — 基于 `977a462`。新增设计文档 `docs/features/web-document-lang-sync.md`。在 `src/i18n.ts` 新增并导出 `resolveDocumentLanguage` 与 `syncDocumentLanguage`（带 `typeof document !== "undefined"` 防护），在 `i18n.on("languageChanged", ...)` 与 `i18n.init(...).then(...)` 中同步 `document.documentElement.lang`。在 `src/components/LanguageSwitcher.tsx` 基于 `resolvedLanguage ?? language` 计算 `targetLang`，为可见标签与 `sr-only` `<span>` 添加 `lang={targetLang}` 并保持 `title` 一致。新增单测 `src/i18n.test.ts` 与 `src/components/LanguageSwitcher.test.tsx`。
+- 结果与证据 — `npm run test:unit` 20 个文件 94/94 通过；`npm run check` 零错误、7 条原有 `e2e/` 警告；`npm run build` 成功；`node --test scripts/agent/check-improvement-log.test.mjs` 3/3 通过；本地 `vite preview` + 无头 Chrome 实测验证英文/中文切换及 `zh-CN`/`fr-FR` 启动均同步 `<html lang>` 且 `LanguageSwitcher` 输出正确 `lang` 属性与视觉布局。沙盒缺少匹配 Playwright 1.51.0 版本的内置浏览器二进制，本地未执行 `npm run test:e2e:smoke` 与 `npm run test:video:gate`，需由 CI 补全 E2E 验证。

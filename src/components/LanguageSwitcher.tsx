@@ -17,17 +17,17 @@ export function LanguageSwitcher({
   onSelect,
 }: LanguageSwitcherProps) {
   const { i18n } = useTranslation();
-  const currentLanguage = i18n?.language ?? "";
+  const currentLanguage = i18n?.resolvedLanguage ?? i18n?.language ?? "";
+  const isChinese = currentLanguage.toLowerCase().startsWith("zh");
+  const targetLang = isChinese ? "en" : "zh";
 
   const toggleLanguage = () => {
-    const nextLang = currentLanguage.startsWith("zh") ? "en" : "zh";
-    void i18n?.changeLanguage?.(nextLang);
+    void i18n?.changeLanguage?.(targetLang);
     onSelect?.();
   };
 
-  const title = currentLanguage.startsWith("zh")
-    ? "Switch to English"
-    : "切换到中文";
+  const title = targetLang === "en" ? "Switch to English" : "切换到中文";
+  const label = targetLang === "en" ? "English" : "中文";
 
   return (
     <Button
@@ -40,9 +40,11 @@ export function LanguageSwitcher({
     >
       {icon ?? <Languages className="h-5 w-5" />}
       {showLabel ? (
-        <span>{currentLanguage.startsWith("zh") ? "English" : "中文"}</span>
+        <span lang={targetLang}>{label}</span>
       ) : (
-        <span className="sr-only">{title}</span>
+        <span className="sr-only" lang={targetLang}>
+          {title}
+        </span>
       )}
     </Button>
   );
