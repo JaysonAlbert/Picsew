@@ -14,18 +14,26 @@ const createTestHarness = () => {
   const insertedRows: FeedbackInsertRow[] = [];
   const insertSubmission = vi.fn(async (row: FeedbackInsertRow) => {
     insertedRows.push(row);
-    return { error: null };
   });
+  const checkRateLimit = vi.fn(async () => ({
+    allowed: true,
+    remaining: 4,
+    retryAfterSeconds: 0,
+  }));
   const logError = vi.fn();
 
   const handler = createFeedbackHandler({
-    insertSubmission,
+    rateLimitSalt: "test-salt",
+    getStore: () => ({
+      checkRateLimit,
+      insertFeedback: insertSubmission,
+    }),
     generateId: () => FIXED_ID,
     now: () => FIXED_NOW,
-    logError,
+    logger: { error: logError },
   });
 
-  return { handler, insertedRows, insertSubmission, logError };
+  return { handler, insertedRows, insertSubmission, checkRateLimit, logError };
 };
 
 const postJson = (
@@ -35,6 +43,7 @@ const postJson = (
   new Request("https://example.supabase.co/functions/v1/feedback", {
     method: "POST",
     headers: {
+      Origin: "https://picsew.ibotcloud.top",
       "Content-Type": "application/json",
       ...headers,
     },
@@ -64,6 +73,10 @@ describe("feedback Edge Function handler", () => {
     );
 
     expect(response.status).toBe(201);
+    expect(response.headers.get("Access-Control-Allow-Origin")).toBe(
+      "https://picsew.ibotcloud.top",
+    );
+    expect(response.headers.get("Vary")).toBe("Origin");
     expect(await response.json()).toEqual({
       ok: true,
       id: FIXED_ID,
