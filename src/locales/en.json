@@ -329,8 +329,8 @@
       "share": "Share",
       "startOver": "New capture",
       "new": "New",
-      "zoomIn": "Zoom to 2×",
-      "zoomOut": "Fit width"
+      "zoomIn": "1×, zoom to 2×",
+      "zoomOut": "2×, fit width"
     },
     "export": {
       "title": "Export options",

@@ -432,3 +432,36 @@
 
 - 实际改动 — 合并 `origin/main`（`13ea3b5`，合入 `docs/fixes/toast-header-clearance.md`、`src/App.tsx` 的 `<Toaster>` `offset`/`mobileOffset` 顶部偏移与 `e2e/analytics.spec.ts` 的 `New capture` 超时设置）；解决 `PICSEW-IMPROVEMENT-LOG.md` 合并冲突，保留分支既有记录前缀并追加合入与本次合并记录。
 - 结果与证据 — `npm run check` 0 错误（7 条既有警告）；`npm run test:unit` 21 个测试文件 151/151 项通过；`npm run build` 成功（8.37s）；`PICSEW_VIDEO_E2E=1 npx playwright test --grep-invert "\[video\]"` 47/47 项通过（含 `e2e/analytics.spec.ts` 的 `download_error` 与静态截图拼接用例）；`npm run ios:harness:check`、`node --test scripts/agent/check-improvement-log.test.mjs`（3/3）以及 `npm run log:check -- --staged` 与 `npm run log:check -- --base origin/main --head HEAD` 均通过。当前 Linux 沙箱未安装 `ffmpeg`/`ffprobe` 与 `swift`/`xcodebuild`，相关视频门禁与原生 iOS 编译测试由 GitHub Actions CI 验证。
+
+## 2026-12-29 · preview-label-in-name-01 · 改动前
+
+- 问题与原因 — `preview-label-in-name`。Playwright 与 axe-core 审计发现 `src/components/PreviewView.tsx` 顶部按钮违反 WCAG 2.2 SC 2.5.3（Label in Name / F96）：`.product-zoom-toggle` 可见文本为 `1×` / `2×`，但中英文 `aria-label`（`preview.actions.zoomIn`、`preview.actions.zoomOut`）未包含 `1×` / `2×`；中文 `.product-new-capture` 可见文本为 `新建`，但 `aria-label`（`preview.actions.startOver`）为 `重新创建`，未包含 `新建`。相比修改可见布局，按 WCAG Technique G208 调整多语言 `aria-label` 文案使其以可见文本开头可零视觉改动修复语音控制与屏幕阅读器一致性。详见 `docs/features/preview-accessible-names.md`。
+- 预期 — 中英文环境下 `.product-new-capture` 和 `.product-zoom-toggle`（`1×` 与 `2×` 两种状态）的可访问名称均以各自可见文本开头（使用 U+00D7 `×`）；保持英文 `preview.actions.startOver` 为 `New capture`、保持 `aria-pressed`、缩放行为、样式与既有分析/UI 测试兼容。
+- 环境 — 基线 `977a462`，本地 Node 22、Vitest、ESLint、TypeScript、Vite 构建与 Playwright 浏览器验证（覆盖中英文及 1×/2× 缩放状态）。
+
+## 2026-12-29 · preview-label-in-name-01 · 评估后
+
+- 实际改动 — 基于 `977a462`。新增 `docs/features/preview-accessible-names.md` 记录无障碍问题与方案。更新 `src/locales/en.json` 中 `preview.actions.zoomIn` 为 `1×, zoom to 2×`、`preview.actions.zoomOut` 为 `2×, fit width`（保留 `startOver` 为 `New capture`）。更新 `src/locales/zh.json` 中 `preview.actions.startOver` 为 `新建长截图`、`preview.actions.zoomIn` 为 `1×，放大到 2×`、`preview.actions.zoomOut` 为 `2×，适应宽度`。在 `src/components/PreviewView.test.tsx` 增加中英文可见标签与可访问名称一致性单测。在 `e2e/web-ui.spec.ts` 更新缩放按钮精确可访问名称选择器。确认 `src/components/PreviewView.tsx` 绑定与 `aria-pressed` 保持不变。
+- 结果与证据 — `npm run check` 零错误（7 条原有警告），`npm run test:unit` 18 文件 87 项通过，`npm run build` 成功，`node --test scripts/agent/check-improvement-log.test.mjs` 3/3 通过。使用本机预装 Chrome 运行 `e2e/web-ui.spec.ts` 与 `e2e/analytics.spec.ts` 27/27 通过；实机浏览器脚本验证 `en-US` 与 `zh-CN` 下 `.product-new-capture` 与 `.product-zoom-toggle`（`1×`/`2×` 状态及 `aria-pressed`）均以可见文本开头且视觉布局无变化。沙盒缺少 Playwright 默认 `chromium_headless_shell-1161` 与 WebKit 对应版本及本地私有视频样本，故未在沙盒执行 `npm run test:video:gate`，需依赖 CI/本地完整视频门禁验证（本次改动仅涉及多语言文案与测试，未触及拼接算法）。
+
+## 2026-12-29 · web-doc-lang-sync-01 · 改动前
+
+- 问题与原因 — `web-doc-lang-sync`。`index.html` 固定 `lang="en"`，`src/i18n.ts` 初始化 `i18next` 与 `LanguageDetector` 后未在启动或 `languageChanged` 时同步 `document.documentElement.lang`（WCAG 2.2 SC 3.1.1 / H57）；`src/components/LanguageSwitcher.tsx` 渲染的异语言文案（`"中文"`、`"English"`、`"切换到中文"`、`"Switch to English"`）缺少 `lang` 属性（WCAG 2.2 SC 3.1.2 / H58）。详见 `docs/features/web-document-lang-sync.md`。拟在 `src/i18n.ts` 归一化语言并安全同步 `<html lang>`，在 `LanguageSwitcher` 为可见与 `sr-only` 标签添加 `lang={targetLang}`，避免修改 `SEO.tsx` 的 `Helmet` `htmlAttributes` 以免互相覆盖。
+- 预期 — 启动及切换 `en`/`zh`、区域标签（`zh-CN`/`en-US`）和不支持语言（`fr-FR` 回退 `en`）时，`document.documentElement.lang` 始终与渲染文案一致；无 DOM 环境下不抛错；`LanguageSwitcher` 在 `showLabel` 两种模式下均正确标注 `lang` 与 `title`；视觉布局与翻译文案保持不变。
+- 环境 — 基线 `977a462`，Node/Vitest 单元测试、TypeScript 类型检查、ESLint、Vite 构建与无头浏览器验证。
+
+## 2026-12-29 · web-doc-lang-sync-01 · 评估后
+
+- 实际改动 — 基于 `977a462`。新增设计文档 `docs/features/web-document-lang-sync.md`。在 `src/i18n.ts` 新增并导出 `resolveDocumentLanguage` 与 `syncDocumentLanguage`（带 `typeof document !== "undefined"` 防护），在 `i18n.on("languageChanged", ...)` 与 `i18n.init(...).then(...)` 中同步 `document.documentElement.lang`。在 `src/components/LanguageSwitcher.tsx` 基于 `resolvedLanguage ?? language` 计算 `targetLang`，为可见标签与 `sr-only` `<span>` 添加 `lang={targetLang}` 并保持 `title` 一致。新增单测 `src/i18n.test.ts` 与 `src/components/LanguageSwitcher.test.tsx`。
+- 结果与证据 — `npm run test:unit` 20 个文件 94/94 通过；`npm run check` 零错误、7 条原有 `e2e/` 警告；`npm run build` 成功；`node --test scripts/agent/check-improvement-log.test.mjs` 3/3 通过；本地 `vite preview` + 无头 Chrome 实测验证英文/中文切换及 `zh-CN`/`fr-FR` 启动均同步 `<html lang>` 且 `LanguageSwitcher` 输出正确 `lang` 属性与视觉布局。沙盒缺少匹配 Playwright 1.51.0 版本的内置浏览器二进制，本地未执行 `npm run test:e2e:smoke` 与 `npm run test:video:gate`，需由 CI 补全 E2E 验证。
+
+## 2026-12-30 · static-screenshot-stitching-14 · 改动前
+
+- 问题与原因 — `static-screenshot-stitching`。PR #85 的基线分支 `origin/main` 新增合入 #67（`e3465b7`，预览页顶部按钮无障碍名称与可见标签对齐）与 #70（`95472aa`，同步 `<html lang>` 与语言切换器 `lang` 标注），与特性分支在 `PICSEW-IMPROVEMENT-LOG.md` 发生合并冲突。
+- 预期 — 在不改写提交历史的前提下合并 `origin/main`（`95472aa`），保留分支既有日志前缀并解决 `PICSEW-IMPROVEMENT-LOG.md` 冲突；全部代码检查、单元测试、构建、非视频 E2E 与日志门禁均通过。
+- 环境 — 基于 `e277de0` 合并 `origin/main`（`95472aa`），Linux 沙箱 Node 22 + Vitest + TypeScript + ESLint + Chromium Playwright；无头 FFmpeg 视频门禁、WebKit E2E 与原生 iOS Swift/Xcode 编译测试由 GitHub Actions CI 执行。
+
+## 2026-12-30 · static-screenshot-stitching-14 · 评估后
+
+- 实际改动 — 合并 `origin/main`（`95472aa`，合入 PR #67 的 `docs/features/preview-accessible-names.md`、`src/locales/en.json`、`src/locales/zh.json`、`src/components/PreviewView.test.tsx`、`e2e/web-ui.spec.ts` 与 PR #70 的 `docs/features/web-document-lang-sync.md`、`src/i18n.ts`、`src/i18n.test.ts`、`src/components/LanguageSwitcher.tsx`、`src/components/LanguageSwitcher.test.tsx`）；解决 `PICSEW-IMPROVEMENT-LOG.md` 合并冲突，保留分支既有记录前缀并追加合入与本次合并记录。
+- 结果与证据 — `npm run check` 0 错误（7 条既有警告）；`npm run test:unit` 23 个测试文件 160/160 项通过；`npm run build` 成功（14.74s）；`PICSEW_VIDEO_E2E=1 npx playwright test --grep-invert "\[video\]"` 47/47 项通过；`npm run ios:harness:check`、`node --test scripts/agent/check-improvement-log.test.mjs`（3/3）以及 `npm run log:check -- --staged` 与 `npm run log:check -- --base origin/main --head HEAD` 均通过。当前 Linux 沙箱未安装 `ffmpeg`/`ffprobe` 与 `swift`/`xcodebuild`，相关视频门禁与原生 iOS 编译测试由 GitHub Actions CI 验证。
