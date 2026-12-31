@@ -12,9 +12,16 @@ import { Toaster, toast } from "sonner";
 import { AppUtilityMenu } from "./components/AppUtilityMenu";
 import { FeedbackPage } from "./components/FeedbackPage";
 import { OnboardingDialog } from "./components/OnboardingDialog";
-import { VideoUpload } from "./components/VideoUpload";
+import { VideoUpload, type UploadNotice } from "./components/VideoUpload";
 import { ProcessingView } from "./components/ProcessingView";
 import { PreviewView } from "./components/PreviewView";
+import {
+  MAX_WEB_SCREENSHOTS,
+  classifyIncomingFiles,
+  reorderItems,
+  validateScreenshotBatch,
+  type SelectedScreenshot,
+} from "./lib/static-images";
 import { initGA, logPageView, trackEvent } from "./lib/analytics";
 import {
   ANALYTICS_EVENTS,
@@ -44,7 +51,7 @@ import {
   canUseNativeVideoImport,
   isLikelyUserCancellation,
   isNativeIosApp,
-  pickNativeVideo,
+  pickNativeMedia,
   saveImageToPhotos,
   shareExportFiles,
   shareGeneratedImage,
@@ -76,6 +83,10 @@ export default function App() {
     source: VideoSelectionSource;
   } | null>(null);
   const selectedVideo = selection?.file ?? null;
+  const [selectedImages, setSelectedImages] = useState<SelectedScreenshot[]>(
+    [],
+  );
+  const [uploadNotice, setUploadNotice] = useState<UploadNotice | null>(null);
   const [videoPreviewUrl, setVideoPreviewUrl] = useState<string | null>(null);
   const [processProgress, setProcessProgress] = useState(0);
   const [generatedImage, setGeneratedImage] = useState<string | null>(null);
@@ -113,6 +124,8 @@ export default function App() {
   const processingRunIdRef = useRef(0);
   const shouldRestartTaskRef = useRef(false);
   const exportingRef = useRef(false);
+  const imageUrlsRef = useRef<Set<string>>(new Set());
+  const screenshotCounterRef = useRef(0);
   const generatedObjectUrlRef = useRef<string | null>(null);
   const isMountedRef = useRef(true);
   const openCVLoadPromiseRef = useRef<Promise<void> | null>(null);
@@ -129,7 +142,12 @@ export default function App() {
   };
 
   useEffect(() => {
+    const urls = imageUrlsRef.current;
     return () => {
+      for (const url of urls) {
+        URL.revokeObjectURL(url);
+      }
+      urls.clear();
       if (generatedObjectUrlRef.current) {
         URL.revokeObjectURL(generatedObjectUrlRef.current);
         generatedObjectUrlRef.current = null;
@@ -284,6 +302,62 @@ export default function App() {
     setShowOnboarding(false);
   };
 
+  const revokeScreenshotUrls = (items: readonly SelectedScreenshot[]) => {
+    for (const item of items) {
+      URL.revokeObjectURL(item.previewUrl);
+      imageUrlsRef.current.delete(item.previewUrl);
+    }
+  };
+
+  const probeImageDimensions = (item: SelectedScreenshot) => {
+    if (typeof Image === "undefined") {
+      setSelectedImages((prev) =>
+        prev.map((entry) =>
+          entry.id === item.id ? { ...entry, status: "ready" } : entry,
+        ),
+      );
+      return;
+    }
+
+    const img = new Image();
+    img.onload = () => {
+      const width = img.naturalWidth;
+      const height = img.naturalHeight;
+      setSelectedImages((prev) =>
+        prev.map((entry) =>
+          entry.id === item.id
+            ? width > 0 && height > 0
+              ? { ...entry, width, height, status: "ready" }
+              : { ...entry, status: "unreadable" }
+            : entry,
+        ),
+      );
+    };
+    img.onerror = () => {
+      setSelectedImages((prev) =>
+        prev.map((entry) =>
+          entry.id === item.id ? { ...entry, status: "unreadable" } : entry,
+        ),
+      );
+    };
+    img.src = item.previewUrl;
+  };
+
+  const createScreenshotItems = (files: File[]): SelectedScreenshot[] =>
+    files.map((file) => {
+      screenshotCounterRef.current += 1;
+      const previewUrl = URL.createObjectURL(file);
+      imageUrlsRef.current.add(previewUrl);
+      return {
+        id: `screenshot-${Date.now()}-${screenshotCounterRef.current}`,
+        file,
+        previewUrl,
+        width: null,
+        height: null,
+        status: "loading",
+      };
+    });
+
   const handleVideoSelect = (
     file: File | null,
     source: VideoSelectionSource = "picker",
@@ -293,6 +367,10 @@ export default function App() {
       file && !isNativeIos
         ? new AnalyticsTask(getVideoFileAnalytics(file, source))
         : null;
+    setSelectedImages((prev) => {
+      revokeScreenshotUrls(prev);
+      return [];
+    });
     setRecordingStatus("checking");
     setVideoMetadata({});
     setVideoPreviewUrl(null);
@@ -300,20 +378,223 @@ export default function App() {
     setLastFailureCode(null);
     setProcessingFailureReason(null);
     setProcessingLogs([]);
+    if (!file) {
+      setUploadNotice(null);
+    }
     setSelection(file ? { file, source } : null);
     if (file) {
       ensureOpenCVLoaded();
     }
   };
 
+  const handleImagesSelect = (files: File[]) => {
+    taskRef.current?.cancel("replace");
+    taskRef.current = null;
+    setSelection(null);
+    setVideoPreviewUrl(null);
+    setVideoMetadata({});
+    setRecordingStatus("checking");
+    setLastProcessingError(null);
+    setLastFailureCode(null);
+    setProcessingFailureReason(null);
+    setProcessingLogs([]);
+    if (videoRef.current) {
+      videoRef.current.src = "";
+    }
+    const nextItems = createScreenshotItems(
+      files.slice(0, MAX_WEB_SCREENSHOTS),
+    );
+    setSelectedImages((prev) => {
+      revokeScreenshotUrls(prev);
+      return nextItems;
+    });
+    nextItems.forEach(probeImageDimensions);
+    if (nextItems.length > 0) {
+      ensureOpenCVLoaded();
+    }
+  };
+
+  const handleImagesAdd = (files: File[]) => {
+    const remaining = Math.max(0, MAX_WEB_SCREENSHOTS - selectedImages.length);
+    if (remaining <= 0) return;
+    const nextItems = createScreenshotItems(files.slice(0, remaining));
+    setLastProcessingError(null);
+    setLastFailureCode(null);
+    setProcessingFailureReason(null);
+    setSelectedImages((prev) => [...prev, ...nextItems]);
+    nextItems.forEach(probeImageDimensions);
+    if (nextItems.length > 0) {
+      ensureOpenCVLoaded();
+    }
+  };
+
+  const handleImageRemove = (id: string) => {
+    setLastProcessingError(null);
+    setLastFailureCode(null);
+    setProcessingFailureReason(null);
+    setUploadNotice(null);
+    setSelectedImages((prev) => {
+      const target = prev.find((item) => item.id === id);
+      if (target) {
+        revokeScreenshotUrls([target]);
+      }
+      return prev.filter((item) => item.id !== id);
+    });
+  };
+
+  const handleImagesReorder = (fromIndex: number, toIndex: number) => {
+    setLastProcessingError(null);
+    setLastFailureCode(null);
+    setProcessingFailureReason(null);
+    setUploadNotice(null);
+    setSelectedImages((prev) => reorderItems(prev, fromIndex, toIndex));
+  };
+
+  const handleClearSelection = () => {
+    taskRef.current?.cancel("clear");
+    taskRef.current = null;
+    setSelection(null);
+    setSelectedImages((prev) => {
+      revokeScreenshotUrls(prev);
+      return [];
+    });
+    setVideoPreviewUrl(null);
+    setVideoMetadata({});
+    setRecordingStatus("checking");
+    setLastProcessingError(null);
+    setLastFailureCode(null);
+    setProcessingFailureReason(null);
+    setUploadNotice(null);
+    setProcessingLogs([]);
+    if (videoRef.current) {
+      videoRef.current.src = "";
+    }
+  };
+
   const handleStartProcessing = async (): Promise<void> => {
-    if (
-      processingRef.current ||
-      !selection ||
-      recordingStatus !== "ready" ||
-      engineStatus !== "ready"
-    )
+    if (processingRef.current || engineStatus !== "ready") return;
+
+    const isStaticImageBatch = selectedImages.length > 0;
+    if (isStaticImageBatch) {
+      const validation = validateScreenshotBatch(selectedImages);
+      if (!validation.canStitch) return;
+
+      processingRef.current = true;
+      const controller = new AbortController();
+      processingAbortRef.current = controller;
+      const runId = ++processingRunIdRef.current;
+      const isStaleRun = () =>
+        controller.signal.aborted || processingRunIdRef.current !== runId;
+      const canvas = canvasRef.current;
+      setIsUtilityMenuOpen(false);
+      setShowOnboarding(false);
+      setIsCancelling(false);
+      setCurrentView("main");
+      setCurrentStep("processing");
+      setProcessProgress(0);
+      setProcessingLogs([]);
+      setLastProcessingError(null);
+      setLastFailureCode(null);
+      setUploadNotice(null);
+      setProcessingFailureReason(null);
+
+      try {
+        if (!canvas) {
+          throw new Error("Canvas ref not available");
+        }
+        const addProcessingLog = (message: string) => {
+          if (isStaleRun()) return;
+          console.log(message);
+          setProcessingLogs((previous) => [...previous.slice(-199), message]);
+        };
+        canvas.width = 0;
+        canvas.height = 0;
+        const { processImages } = await import("./lib/picsew");
+        if (isStaleRun()) {
+          throw new DOMException("Processing cancelled", "AbortError");
+        }
+        const result = await processImages(
+          selectedImages.map((item) => item.file),
+          addProcessingLog,
+          canvas,
+          (progress) => {
+            if (isStaleRun()) return;
+            setProcessProgress(Math.round(progress));
+          },
+          controller.signal,
+        );
+        if (isStaleRun()) {
+          throw new DOMException("Processing cancelled", "AbortError");
+        }
+        if (result !== "success") {
+          const errorNoticeMap: Record<
+            Exclude<typeof result, "success">,
+            UploadNotice
+          > = {
+            too_few_images: { key: "upload.errors.tooFewImages" },
+            mismatched_dimensions: { key: "upload.errors.mismatchedWidths" },
+            unreliable_overlap: { key: "upload.errors.unreliableOverlap" },
+            empty_output: { key: "upload.errors.generation" },
+            processing_failed: { key: "upload.errors.generation" },
+          };
+          setUploadNotice(errorNoticeMap[result]);
+          throw new Error(`Static screenshot stitching failed: ${result}`);
+        }
+        const exported = await exportOutputCanvasToImageUrl(canvas);
+        canvas.width = 0;
+        canvas.height = 0;
+        if (isStaleRun()) {
+          if (exported?.objectUrl) {
+            URL.revokeObjectURL(exported.objectUrl);
+          }
+          throw new DOMException("Processing cancelled", "AbortError");
+        }
+        if (!exported) {
+          setUploadNotice({ key: "upload.errors.generation" });
+          throw new Error("No screenshot was generated.");
+        }
+        setImageDimensions(exported.dimensions);
+        replaceGeneratedImage(exported.url, exported.objectUrl);
+        setCurrentStep("preview");
+      } catch (error) {
+        const isCancelled =
+          controller.signal.aborted ||
+          (error instanceof Error && error.name === "AbortError");
+        if (isCancelled) {
+          if (canvas) {
+            canvas.width = 0;
+            canvas.height = 0;
+          }
+          if (processingRunIdRef.current === runId) {
+            setProcessProgress(0);
+            setLastProcessingError(null);
+            setLastFailureCode(null);
+            setProcessingFailureReason(null);
+            setUploadNotice(null);
+            setCurrentStep("upload");
+            toast(t("processing.cancelled"));
+          }
+          return;
+        }
+        if (processingRunIdRef.current !== runId) {
+          return;
+        }
+        setLastProcessingError(
+          error instanceof Error ? error.message : String(error),
+        );
+        console.error("Static screenshot processing failed:", error);
+        setCurrentStep("upload");
+      } finally {
+        if (processingRunIdRef.current === runId) {
+          processingRef.current = false;
+          processingAbortRef.current = null;
+          setIsCancelling(false);
+        }
+      }
       return;
+    }
+
+    if (!selection || recordingStatus !== "ready") return;
     processingRef.current = true;
     const controller = new AbortController();
     processingAbortRef.current = controller;
@@ -350,6 +631,7 @@ export default function App() {
     setProcessProgress(0);
     setProcessingLogs([]);
     setLastProcessingError(null);
+    setUploadNotice(null);
     setLastFailureCode(null);
     setProcessingFailureReason(null);
 
@@ -480,6 +762,11 @@ export default function App() {
     setCurrentView("main");
     setCurrentStep("upload");
     setSelection(null);
+    setSelectedImages((prev) => {
+      revokeScreenshotUrls(prev);
+      return [];
+    });
+    setUploadNotice(null);
     setVideoPreviewUrl(null);
     setProcessProgress(0);
     replaceGeneratedImage(null, null);
@@ -499,19 +786,66 @@ export default function App() {
     }
   };
 
-  const handlePickNativeVideo = async (
+  const handlePickNativeMedia = async (
     source: "photos" | "files",
     analyticsSource: VideoSelectionSource,
+    mode: "replace" | "append" = "replace",
   ) => {
     setIsPickingNativeVideo(true);
     try {
-      const file = await pickNativeVideo(source);
-      if (file) {
-        handleVideoSelect(file, analyticsSource);
+      const files = await pickNativeMedia(source, {
+        imagesOnly: mode === "append",
+        limit: MAX_WEB_SCREENSHOTS,
+      });
+      if (!files.length) return;
+
+      const classification = classifyIncomingFiles(files, {
+        imagesOnly: mode === "append",
+        existingImageCount: mode === "append" ? selectedImages.length : 0,
+        maxImages: MAX_WEB_SCREENSHOTS,
+      });
+
+      if (classification.kind === "invalid") {
+        setUploadNotice({
+          key:
+            classification.reason === "mixed_media"
+              ? "upload.errors.mixedMedia"
+              : "upload.errors.unsupportedFiles",
+        });
+        return;
+      }
+
+      if (classification.kind === "video") {
+        setUploadNotice(
+          classification.ignoredUnsupportedCount > 0
+            ? { key: "upload.errors.unsupportedFiles" }
+            : null,
+        );
+        handleVideoSelect(classification.file, analyticsSource);
+        return;
+      }
+
+      if (classification.truncatedCount > 0) {
+        setUploadNotice({
+          key: "upload.errors.tooManyImages",
+          params: { max: MAX_WEB_SCREENSHOTS },
+        });
+      } else if (classification.ignoredUnsupportedCount > 0) {
+        setUploadNotice({ key: "upload.errors.unsupportedFiles" });
+      } else {
+        setUploadNotice(null);
+      }
+
+      if (classification.files.length > 0) {
+        if (mode === "append") {
+          handleImagesAdd(classification.files);
+        } else {
+          handleImagesSelect(classification.files);
+        }
       }
     } catch (error) {
       if (!isLikelyUserCancellation(error)) {
-        console.error("Failed to import video natively:", error);
+        console.error("Failed to import media natively:", error);
         toast.error(t("upload.native.failed"));
       }
     } finally {
@@ -865,9 +1199,18 @@ export default function App() {
                 videoPreviewUrl={videoPreviewUrl}
                 videoMetadata={videoMetadata}
                 onVideoSelect={handleVideoSelect}
+                selectedImages={selectedImages}
+                onImagesSelect={handleImagesSelect}
+                onImagesAdd={handleImagesAdd}
+                onImageRemove={handleImageRemove}
+                onImagesReorder={handleImagesReorder}
+                onClearSelection={handleClearSelection}
                 onStartProcessing={handleStartProcessing}
                 engineStatus={engineStatus}
                 recordingStatus={recordingStatus}
+                generationFailed={lastProcessingError !== null}
+                inlineError={uploadNotice}
+                onSelectionNotice={setUploadNotice}
                 failureCode={lastFailureCode}
                 generationFailureReason={processingFailureReason}
                 onReportIssue={handleOpenFeedbackPage}
@@ -876,10 +1219,16 @@ export default function App() {
                 supportsNativeImport={canUseNativeVideoImport()}
                 isPickingNativeVideo={isPickingNativeVideo}
                 onPickFromPhotos={() =>
-                  handlePickNativeVideo("photos", "native_photos")
+                  handlePickNativeMedia("photos", "native_photos", "replace")
                 }
                 onPickFromFiles={() =>
-                  handlePickNativeVideo("files", "native_files")
+                  handlePickNativeMedia("files", "native_files", "replace")
+                }
+                onAddMorePhotos={() =>
+                  handlePickNativeMedia("photos", "native_photos", "append")
+                }
+                onAddMoreFiles={() =>
+                  handlePickNativeMedia("files", "native_files", "append")
                 }
               />
             </div>

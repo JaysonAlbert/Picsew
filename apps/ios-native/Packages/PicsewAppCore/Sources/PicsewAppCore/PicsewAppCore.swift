@@ -56,6 +56,20 @@ public protocol PicsewAppPipelineRunning: Sendable {
         videoURL: URL,
         onProgress: (@Sendable (PicsewAppPipelineProgress) -> Void)?
     ) async throws -> PicsewAppPipelineResult
+
+    func run(
+        imageURLs: [URL],
+        onProgress: (@Sendable (PicsewAppPipelineProgress) -> Void)?
+    ) async throws -> PicsewAppPipelineResult
+}
+
+public extension PicsewAppPipelineRunning {
+    func run(
+        imageURLs: [URL],
+        onProgress: (@Sendable (PicsewAppPipelineProgress) -> Void)?
+    ) async throws -> PicsewAppPipelineResult {
+        throw PicsewMediaError.tooFewImages
+    }
 }
 
 public struct PicsewNativeAppPipeline: PicsewAppPipelineRunning, Sendable {
@@ -185,6 +199,128 @@ public struct PicsewNativeAppPipeline: PicsewAppPipelineRunning, Sendable {
             filtered: filtered,
             offsetCalculation: offsetCalculation,
             stitchedImage: stitchedImage
+        )
+    }
+
+    public func run(
+        imageURLs: [URL],
+        onProgress: (@Sendable (PicsewAppPipelineProgress) -> Void)? = nil
+    ) async throws -> PicsewAppPipelineResult {
+        let totalStages = PicsewAppPipelineStage.allCases.count
+
+        func emit(_ stage: PicsewAppPipelineStage) {
+            guard !Task.isCancelled, let onProgress else { return }
+            let completed = PicsewAppPipelineStage.allCases.firstIndex(of: stage).map { $0 + 1 } ?? 0
+            onProgress(
+                PicsewAppPipelineProgress(
+                    stage: stage,
+                    completedStages: completed,
+                    totalStages: totalStages
+                )
+            )
+        }
+
+        try Task.checkCancellation()
+        let metadata = try analyzer.loadStaticImagesMetadata(from: imageURLs, request: extractionRequest)
+        emit(.metadataLoaded)
+
+        try Task.checkCancellation()
+        let lowResBatch = try analyzer.extractLowResolutionGrayFrames(
+            fromImageURLs: imageURLs,
+            request: extractionRequest
+        )
+        emit(.lowResolutionFramesExtracted)
+
+        try Task.checkCancellation()
+        let detection = resolveStaticScrollingWindow(
+            lowResBatch: lowResBatch,
+            metadata: metadata,
+            imageCount: imageURLs.count
+        )
+        emit(.scrollingWindowDetected)
+
+        try Task.checkCancellation()
+        let allIndices = Array(0..<imageURLs.count)
+        let selection = PicsewKeyframeSelection(candidateIndices: allIndices)
+        emit(.candidateKeyframesSelected)
+
+        let filtered = PicsewFilteredKeyframes(cleanIndices: allIndices)
+        emit(.cleanKeyframesFiltered)
+
+        try Task.checkCancellation()
+        let grayBatch = try analyzer.extractFullResolutionGrayFrames(
+            fromImageURLs: imageURLs,
+            request: extractionRequest
+        )
+        emit(.fullResolutionGrayKeyframesExtracted)
+
+        try Task.checkCancellation()
+        let offsetCalculation = try offsetCalculator.calculate(
+            in: grayBatch,
+            refinedWindow: detection.refinedWindow,
+            excludedRegions: [],
+            minimumConfidence: 0.7
+        )
+        emit(.offsetsCalculated)
+
+        try Task.checkCancellation()
+        let colorBatch = try analyzer.extractFullResolutionColorFrames(
+            fromImageURLs: imageURLs,
+            request: extractionRequest
+        )
+        emit(.fullResolutionColorKeyframesExtracted)
+
+        try Task.checkCancellation()
+        let stitchedImage = try stitcher.stitch(
+            in: colorBatch,
+            refinedWindow: detection.refinedWindow,
+            offsets: offsetCalculation,
+            floatingControls: []
+        )
+        try Task.checkCancellation()
+        emit(.stitchedImageReady)
+
+        return PicsewAppPipelineResult(
+            metadata: metadata,
+            detection: detection,
+            selection: selection,
+            filtered: filtered,
+            offsetCalculation: offsetCalculation,
+            stitchedImage: stitchedImage
+        )
+    }
+
+    private func resolveStaticScrollingWindow(
+        lowResBatch: PicsewLowResolutionFrameBatch,
+        metadata: PicsewVideoMetadata,
+        imageCount: Int
+    ) -> PicsewScrollingWindowDetection {
+        if imageCount >= 3,
+           let detected = try? scrollingWindowDetector.detect(in: lowResBatch),
+           detected.refinedWindow.height >= max(24, Int(Double(metadata.height) * 0.2)) {
+            return detected
+        }
+
+        let topInset = Int((Double(metadata.height) * 0.12).rounded(.down))
+        let bottomInset = Int((Double(metadata.height) * 0.12).rounded(.down))
+        let bandHeight = max(1, metadata.height - topInset - bottomInset)
+        let fallbackWindow = PicsewRect(
+            x: 0,
+            y: min(topInset, max(0, metadata.height - 1)),
+            width: metadata.width,
+            height: min(bandHeight, max(1, metadata.height - topInset))
+        )
+        let lowWidth = lowResBatch.frames.first?.width ?? max(1, metadata.width / 2)
+        let lowHeight = lowResBatch.frames.first?.height ?? max(1, metadata.height / 2)
+        let emptyMask = PicsewOutsideMask(
+            width: lowWidth,
+            height: lowHeight,
+            pixels: Data(repeating: 0, count: lowWidth * lowHeight)
+        )
+        return PicsewScrollingWindowDetection(
+            originalFullWidthWindow: fallbackWindow,
+            refinedWindow: fallbackWindow,
+            outsideMask: emptyMask
         )
     }
 }

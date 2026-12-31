@@ -1,17 +1,29 @@
 import { clearPreEncodedPng, setPreEncodedPng } from "./canvas-export";
 import type { FrameSource, StitchedFrame } from "./frame-source";
 import { getOpenCV } from "./opencv";
-import { runOpenCVPipeline } from "./picsew-engine";
+import {
+  runOpenCVPipeline,
+  runStaticImagesPipeline,
+  stitchStaticImageFrames,
+} from "./picsew-engine";
 import {
   ProcessingError,
   createAbortError,
   getErrorMessage,
+  getFullResDecodeScale,
   isAbortError,
   throwIfAborted,
   type ProcessingFailureReason,
 } from "./picsew-utils";
-import { initWorkerOpenCV, runWorkerPipeline } from "./picsew-worker-client";
-import type { StitchAlgorithm } from "./picsew-worker-protocol";
+import {
+  initWorkerOpenCV,
+  runWorkerImagesPipeline,
+  runWorkerPipeline,
+} from "./picsew-worker-client";
+import type {
+  ProcessImagesResult,
+  StitchAlgorithm,
+} from "./picsew-worker-protocol";
 import {
   StitchingError,
   mapProcessingFailureReasonToCode,
@@ -19,8 +31,8 @@ import {
   type StitchingFailureCode,
 } from "./stitching-errors";
 
-export type { ProcessVideoResult, StitchingFailureCode };
-export { createAbortError, isAbortError };
+export type { ProcessImagesResult, ProcessVideoResult, StitchingFailureCode };
+export { createAbortError, isAbortError, stitchStaticImageFrames };
 
 const waitWithSignal = (ms: number, signal?: AbortSignal): Promise<void> => {
   if (signal?.aborted) {
@@ -542,5 +554,189 @@ export const processVideo = async (
     return "unexpected_stitching_failure";
   } finally {
     source?.close?.();
+  }
+};
+
+const decodeImageFileToImageData = async (file: File): Promise<ImageData> => {
+  if (typeof createImageBitmap === "function") {
+    const bitmap = await createImageBitmap(file);
+    try {
+      const decodeScale = getFullResDecodeScale(
+        bitmap.width,
+        bitmap.height,
+        isLikelyIOS,
+      );
+      const width = Math.max(1, Math.floor(bitmap.width * decodeScale));
+      const height = Math.max(1, Math.floor(bitmap.height * decodeScale));
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const context = canvas.getContext("2d", { willReadFrequently: true });
+      if (!context) {
+        throw new Error("Could not get 2D context for image decoding.");
+      }
+      context.drawImage(bitmap, 0, 0, width, height);
+      return context.getImageData(0, 0, width, height);
+    } finally {
+      bitmap.close();
+    }
+  }
+
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error(`Failed to decode ${file.name}.`));
+      img.src = objectUrl;
+    });
+    const decodeScale = getFullResDecodeScale(
+      image.naturalWidth,
+      image.naturalHeight,
+      isLikelyIOS,
+    );
+    const width = Math.max(1, Math.floor(image.naturalWidth * decodeScale));
+    const height = Math.max(1, Math.floor(image.naturalHeight * decodeScale));
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    if (!context) {
+      throw new Error("Could not get 2D context for image decoding.");
+    }
+    context.drawImage(image, 0, 0, width, height);
+    return context.getImageData(0, 0, width, height);
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+};
+
+export const processImages = async (
+  files: File[],
+  addLog: (message: string) => void,
+  outputCanvas: HTMLCanvasElement,
+  updateProgress: (progress: number) => void,
+  signal?: AbortSignal,
+): Promise<ProcessImagesResult> => {
+  throwIfAborted(signal);
+  clearPreEncodedPng(outputCanvas);
+  addLog(`Processing ${files.length} static screenshot(s) with OpenCV.js`);
+  updateProgress(5);
+
+  if (files.length < 2) {
+    addLog("At least 2 screenshots are required.");
+    return "too_few_images";
+  }
+
+  if (typeof Worker !== "undefined") {
+    try {
+      const result = await runWorkerImagesPipeline({
+        frameCount: files.length,
+        isLikelyIOS,
+        encodePngInWorker: true,
+        readImageFrame: async (index) => {
+          throwIfAborted(signal);
+          const imageData = await decodeImageFileToImageData(files[index]!);
+          throwIfAborted(signal);
+          const data = imageData.data;
+          const buffer =
+            data.byteOffset === 0 && data.byteLength === data.buffer.byteLength
+              ? (data.buffer as ArrayBuffer)
+              : (data.slice().buffer as ArrayBuffer);
+          return {
+            width: imageData.width,
+            height: imageData.height,
+            buffer,
+          };
+        },
+        addLog,
+        updateProgress,
+        signal,
+      });
+
+      throwIfAborted(signal);
+
+      if (result.status !== "success") {
+        return result.status;
+      }
+
+      if (result.pngDataUrl) {
+        setPreEncodedPng(
+          outputCanvas,
+          result.pngDataUrl,
+          result.width && result.height
+            ? { width: result.width, height: result.height }
+            : undefined,
+        );
+        return "success";
+      }
+
+      if (result.rgbaBuffer && result.width && result.height) {
+        outputCanvas.width = result.width;
+        outputCanvas.height = result.height;
+        const outputCtx = outputCanvas.getContext("2d");
+        if (!outputCtx) {
+          throw new Error("Could not get 2D context for output canvas");
+        }
+        const imageData = new ImageData(
+          new Uint8ClampedArray(result.rgbaBuffer),
+          result.width,
+          result.height,
+        );
+        outputCtx.putImageData(imageData, 0, 0);
+        return "success";
+      }
+
+      return "empty_output";
+    } catch (error) {
+      if (isAbortError(error) || signal?.aborted) {
+        addLog("Static screenshot processing cancelled.");
+        throw isAbortError(error) ? error : createAbortError();
+      }
+      const errorMessage = getErrorMessage(error);
+      addLog(`Error processing screenshots: ${errorMessage}`);
+      console.error("Static screenshot processing error:", error);
+      return "processing_failed";
+    }
+  }
+
+  // Fallback for non-Worker environments (e.g. Node/Vitest unit tests).
+  try {
+    const cv = await getOpenCV();
+    throwIfAborted(signal);
+    addLog(
+      `OpenCV.js runtime ready${isLikelyIOS ? " (iOS memory mode)" : ""}.`,
+    );
+    updateProgress(10);
+
+    return await runStaticImagesPipeline({
+      cv,
+      frameCount: files.length,
+      readImageFrame: async (index) => {
+        throwIfAborted(signal);
+        const imageData = await decodeImageFileToImageData(files[index]!);
+        throwIfAborted(signal);
+        return {
+          width: imageData.width,
+          height: imageData.height,
+          data: imageData.data,
+        };
+      },
+      addLog,
+      updateProgress,
+      onStitched: (stitchedImage) => {
+        cv.imshow(outputCanvas, stitchedImage);
+      },
+      signal,
+    });
+  } catch (error) {
+    if (isAbortError(error) || signal?.aborted) {
+      throw createAbortError();
+    }
+    const cv = await getOpenCV().catch(() => null);
+    const errorMessage = getErrorMessage(error, cv);
+    addLog(`Error processing screenshots: ${errorMessage}`);
+    console.error("Static screenshot processing error:", error);
+    return "processing_failed";
   }
 };
