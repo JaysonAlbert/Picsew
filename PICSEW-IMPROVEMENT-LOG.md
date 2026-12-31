@@ -520,3 +520,69 @@
 
 - 实际改动 — 合并 `origin/main`（`619ff82`，合入 PR #76 的 `.github/workflows/deploy.yml`、`docs/web-release-integrity.md`、`src/lib/deploy-workflow.test.ts`，PR #73 的 `docs/feedback-backend-contract.md`、`docs/supabase-feedback-setup.md`、`supabase/functions/feedback/handler.ts`、`supabase/functions/feedback/index.ts`、`supabase/migrations/20261229000000_add_feedback_submissions_constraints.sql`、`src/lib/feedback-function.test.ts`，以及 PR #72 的 `supabase/migrations/20261229000100_add_feedback_rate_limiting.sql`、`supabase/functions/feedback/handler.test.ts`、`src/lib/feedback-handler.test.ts`）；解决 `PICSEW-IMPROVEMENT-LOG.md` 合并冲突，保留分支既有记录前缀并追加合入与本次合并记录。
 - 结果与证据 — `npm run check` 0 错误（7 条既有警告）；`npm run test:unit` 25 个测试文件 186/186 项通过；`npm run build` 成功（8.43s）；Ruby `YAML.safe_load` 校验 `.github/workflows/deploy.yml` 通过；`npm run ios:harness:check`、`node --test scripts/agent/check-improvement-log.test.mjs`（3/3）以及 `npm run log:check -- --staged` 与 `npm run log:check -- --base origin/main --head HEAD` 均通过。当前 Linux 沙箱未安装 `ffmpeg`/`ffprobe`、Deno/PostgreSQL 与 `swift`/`xcodebuild`，相关视频门禁、Supabase 迁移部署与原生 iOS 编译测试由 GitHub Actions CI 与目标环境验证。
+
+## 2026-12-30 · web-opencv-worker-01 · 改动前
+
+- 问题与原因 — `web-opencv-worker`。Web 端在主线程直接初始化 `@techstark/opencv-js` 并同步运行窗口检测、关键帧选择、过滤、悬浮层识别、两遍原图拼接（含 V2 轨迹估计）以及同步 `canvas.toDataURL("image/png")`，导致 Chrome 处理 `demo1.mp4` 时主线程长任务达 39 次、TBT 5772 ms、最大单次阻塞 1404 ms，进度环与交互明显卡顿。仅在主线程切分 `setTimeout` 仍无法消除单次 OpenCV WASM 调用和同步 PNG 编码阻塞；改为专用 ES Module Web Worker 承载 OpenCV WASM 与算法流水线，主线程仅保留 `HTMLVideoElement` 寻帧与 2D Canvas 抓帧并通过可转移 `ArrayBuffer` 零拷贝传输，并在 Worker 内优先使用 `OffscreenCanvas.convertToBlob` 编码 PNG（回退异步 `canvas.toBlob`）。设计文档见 `docs/features/web-opencv-worker.md`。
+- 预期 — 主线程不再加载或执行 OpenCV WASM；OpenCV 分析与拼接阶段主线程 TBT 大幅下降、无 OpenCV 长任务阻塞；`ProcessingView` 进度与日志持续更新；V1/V2 拼接几何、关键帧、悬浮层恢复和像素输出与改动前完全一致；`processVideo` 返回契约与现有单测/E2E 保持兼容。
+- 环境 — 基线提交 `977a462`，Linux 沙箱 Chrome / Playwright、Vitest、Vite 构建。改动前在 `demo1.mp4` 测得 V1 耗时 31895 ms / TBT 5772 ms / max long task 1404 ms，V2 耗时 27520 ms / TBT 3565 ms / max long task 1446 ms，`fixtures/floating-overlay/fixed.webm` V1 耗时 2152 ms / TBT 272 ms。计划改动后运行 `npm run check`、`npm run build`、`npm run test:unit`、Playwright 冒烟/悬浮层/可用实录视频 E2E 及同口径前后基准对比。
+
+## 2026-12-30 · web-opencv-worker-01 · 评估后
+
+- 实际改动 — 基于 `977a462` 的本地候选分支，新增设计文档 `docs/features/web-opencv-worker.md`。新增 `src/lib/opencv-runtime.ts` 仅在 Worker 内加载 `@techstark/opencv-js`；提取无 DOM 依赖的算法引擎 `src/lib/picsew-engine.ts`，在 `finally` 中释放全部 `cv.Mat` 与 `cv.MatVector`；新增 `src/lib/picsew-worker-protocol.ts`、`src/lib/picsew.worker.ts` 与 `src/lib/picsew-worker-client.ts`，通过可转移 `ArrayBuffer` 零拷贝传输帧像素、实时回传进度与日志并在 Worker 内使用 `OffscreenCanvas.convertToBlob` 编码 PNG（回退传输 RGBA 缓冲区）；新增 `src/lib/canvas-export.ts` 消费预编码 PNG 或异步 `canvas.toBlob`；更新 `src/lib/opencv.ts`、`src/lib/picsew.ts`、`src/App.tsx` 和 `vite.config.ts` 将 OpenCV 初始化与计算迁移到 ES Module Worker 且主线程不再打包 OpenCV WASM；新增单测 `src/lib/picsew-worker-client.test.ts` 与 `src/lib/canvas-export.test.ts`。
+- 结果与证据 — `npm run check` 零错误（7 条原有 Playwright 警告）；`npm run build` 成功，生产产物仅在 `picsew.worker-*.js` 包含 OpenCV，`opencv-*.js` 主线程入口仅 0.25 kB 且生产预览实测主线程未加载 OpenCV WASM；`npm run test:unit` 20 文件 94/94 通过；Chrome Playwright E2E 非视频套组（含 analytics、web-ui、10 项 V1/V2 floating-overlay）41/41 通过；可用 H.264/MP4 实录与方向 E2E（`demo1.mp4`、`demo2.mp4`、`test-video.mp4` V1/V2 及统计稳定性与方向片）10/10 通过。同口径 Chrome 基准对比：`demo1.mp4` V1 TBT 5772 → 432 ms（-92.5%）、最大长任务 1404 → 254 ms、总耗时 31895 → 31078 ms；V2 TBT 3565 → 78 ms（-97.8%）、最大长任务 1446 → 94 ms、总耗时 27520 → 24337 ms；`fixtures/floating-overlay/fixed.webm` V1 TBT 272 → 0 ms、总耗时 2152 → 1917 ms。剩余风险：当前 Linux 沙箱无硬件 HEVC 解码器和本地忽略私有录屏（`demo.MP4`/`demo3`/`demo4`/`demo5` 与私有样本及 WebKit 完整门禁需在具备 HEVC 与完整本地样本的环境复核）。
+
+## 2026-12-30 · web-opencv-worker-02 · 改动前
+
+- 问题与原因 — `web-opencv-worker`。主分支 `main` 合入 PR #65（`cbf8df1`），引入了 V2 活跃列弹性位姿图优化、画布上限校验、结构化失败原因透传、`FrameSource`/`processFrameSource` 无浏览器视频门禁接口与 ObjectURL 异步导出，与本分支的 Web Worker 架构产生冲突。需要将上游 `main` 的全部改进无损集成到 Web Worker 引擎与协议中。
+- 预期 — 合入 `origin/main` 后无冲突；`src/lib/picsew-engine.ts` 完整保留上游活跃列、动态模板高度、16 帧控制样本裁剪/回填、画布上限与结构化失败原因；Worker 协议透传 `failureReason`；`src/lib/picsew.ts` 同时支持浏览器 Web Worker 路径与 `processFrameSource` 无浏览器门禁路径；所有单测、构建、静态检查和 Chrome E2E 全部通过。
+- 环境 — 分支 `stitch/move-opencv-to-web-worker-jm0-f9fa1049-ef54-4447-9e78-0f75e7c1da85` 合并 `origin/main`（`cbf8df1`），Linux 沙箱 Node / Vitest / Vite / Playwright Chrome（无本地 `ffmpeg`，无浏览器 FFmpeg 门禁由 CI `verify-core` 执行）。
+
+## 2026-12-30 · web-opencv-worker-02 · 评估后
+
+- 实际改动 — 合并 `origin/main`（`cbf8df1`）并解决冲突：在 `src/lib/picsew-engine.ts` 移植上游 `motionWindow` 活跃列提取、`stitchKeyframes` 活跃列接缝约束/动态首选模板高度/`checkCanvasLimits`/亚像素零行尾步、`processTrajectory` 16 帧控制样本与洁净区间裁剪回填及 `onFailureReason` 回调；在 `src/lib/picsew-worker-protocol.ts`、`src/lib/picsew.worker.ts` 与 `src/lib/picsew-worker-client.ts` 透传 `failureReason`；在 `src/lib/picsew.ts` 统一导出 `createBrowserVideoFrameSource`、`processFrameSource` 与 `processVideo`（浏览器走 Web Worker，Node/无 Worker 环境直调 `runOpenCVPipeline`）；在 `src/lib/canvas-export.ts` 新增 `exportOutputCanvasToImageUrl` 并在 `src/App.tsx` 结合 ObjectURL 生命周期复用预编码 PNG 与异步 `toBlob`。
+- 结果与证据 — `npm run check` 0 错误（7 条原有警告）；`npm run build` 成功（`picsew.worker-*.js` 承载 OpenCV，主线程 `opencv-*.js` 为 0.25 kB）；`npm run test:unit` 20/20 文件 110/110 通过；`npx prettier --check` 与 `check-improvement-log.test.mjs` 3/3 通过；Chrome Playwright E2E（`--project=chrome-video --grep-invert "[video]"`）41/41 通过（含全部 10 项 V1/V2 悬浮遮挡实测）。剩余风险：沙箱未安装 `ffmpeg`，无浏览器 FFmpeg 视频门禁需由 GitHub Actions `verify-core` 复核。
+
+## 2026-12-30 · web-opencv-worker-03 · 改动前
+
+- 问题与原因 — `web-opencv-worker`。将最新的 `origin/main`（`1c2b9c7`，含 PR #82 类型化失败码 `StitchingFailureCode` / `StitchingError` 与内联恢复横幅、PR #80 依赖精简与 PR #78 React 18 类型对齐）合并到特性分支时，`src/lib/picsew.ts` 存在合并冲突，且 Web Worker 协议与引擎仍返回旧版 `empty_output` / `processing_failed`。需在保留 Web Worker 离屏 OpenCV 管线与离线 PNG 编码的同时，通过 Worker 协议完整透传 `StitchingFailureCode` 与 `StitchingError`。
+- 预期 — 合并冲突解决后，主线程与 Web Worker 均返回精确的 `ProcessVideoResult`（`"success" | StitchingFailureCode`），`frame-error` 保留 `StitchingError.code`，原有内联错误横幅、单元测试、构建与 Chrome E2E 全部通过。
+- 环境 — 特性分支合并 `origin/main`（`1c2b9c7`），Linux 沙箱验证 `npm run check`、`npm run test:unit`、`npm run build`、Playwright Chrome E2E 与 `npm run log:check`。
+
+## 2026-12-30 · web-opencv-worker-03 · 评估后
+
+- 实际改动 — 在 `src/lib/picsew-worker-protocol.ts` 复用并重导出 `stitching-errors.ts` 的 `ProcessVideoResult` / `StitchingFailureCode`，为 `frame-error` 增加可选 `failureCode`；在 `src/lib/picsew-engine.ts`、`src/lib/picsew.worker.ts` 与 `src/lib/picsew-worker-client.ts` 全链路传播 `StitchingError` 与类型化失败码；解决 `src/lib/picsew.ts` 合并冲突，保留 `createBrowserVideoFrameSource` 的 `StitchingError("media_decode_failed")` 与懒加载上下文，同时由 `runWorkerPipeline` / `runOpenCVPipeline` 驱动处理；更新 `src/lib/picsew-worker-client.test.ts` 并补充 `frame-error` 透传 `StitchingError.code` 的单元测试。
+- 结果与证据 — `npm run check` 零错误（7 条既有 Playwright 警告），`npm run test:unit` 20 文件 124/124 通过，`npm run build` 成功（`opencv-*.js` 保持 0.25 kB，OpenCV WASM 仅在 `picsew.worker-*.js` 内），`PICSEW_VIDEO_E2E=1 npx playwright test --project=chrome-video e2e/analytics.spec.ts e2e/web-ui.spec.ts` 29/29 通过、`e2e/picsew.spec.ts --grep-invert "\[video\]"` 4/4 通过、`e2e/floating-overlay.spec.ts --grep "fixed"` 2/2 通过。剩余风险：Linux 沙箱未安装 `ffmpeg`，无法在本地执行浏览器无关的 `npm run test:video:gate`，需由 CI 的 `verify-core` 补充验证。
+
+## 2026-12-30 · web-opencv-worker-04 · 改动前
+
+- 问题与原因 — `web-opencv-worker`。合并最新 `origin/main`（`0fb1089`，含 PR #86 协作取消 `AbortSignal` 与拼接期间导航锁定）时，在 `src/App.tsx`、`src/lib/picsew.ts` 与 `PICSEW-IMPROVEMENT-LOG.md` 产生合并冲突；同时需要将 `AbortSignal` 协作取消完整透传至 Web Worker 客户端、Worker 内部 `AbortController` 与 `picsew-engine.ts` 各阶段，确保在 Worker 路径与直连回退路径下取消均能及时释放全部 OpenCV `Mat` 并抛出 `AbortError`。
+- 预期 — 冲突解决后，`processVideo`、`processFrameSource`、`runWorkerPipeline` 与 `runOpenCVPipeline` 均支持 `AbortSignal` 协作取消，取消时清理 `Mat` 与事件监听并返回上传页；`npm run check`、`npm run test:unit`、`npm run build`、Playwright Chrome E2E 与 `npm run log:check` 全部通过。
+- 环境 — 特性分支合并 `origin/main`（`0fb1089`），Linux 沙箱验证 `npm run check`、`npm run test:unit`、`npm run build`、Playwright Chrome E2E 与 `npm run log:check`。
+
+## 2026-12-30 · web-opencv-worker-04 · 评估后
+
+- 实际改动 — 在 `src/lib/picsew-utils.ts` 提取共享的 `createAbortError`、`isAbortError` 与 `throwIfAborted` 辅助函数并在 `src/lib/picsew.ts` 重导出；在 `src/lib/picsew-engine.ts` 各阶段与循环接入 `AbortSignal` 协作取消并保证异常与取消路径释放全部 `cv.Mat`；在 `src/lib/picsew.worker.ts` 按运行维护 `AbortController` 并在收到 `cancel` 时中止管线；在 `src/lib/picsew-worker-client.ts` 为 `runWorkerPipeline` 增加 `signal?: AbortSignal` 监听并在中止时发送 `cancel` 与抛出 `AbortError`；解决 `src/lib/picsew.ts`、`src/App.tsx` 与 `PICSEW-IMPROVEMENT-LOG.md` 合并冲突，并在 `src/lib/picsew-worker-client.test.ts` 新增 `AbortSignal` 取消单元测试。
+- 结果与证据 — `npm run check` 零错误（7 条既有 Playwright 警告），`npm run test:unit` 20 文件 129/129 通过（含单帧中止与 `Mat` 清理测试及 Worker `AbortSignal` 取消测试），`npm run build` 成功（`opencv-*.js` 保持 0.25 kB，OpenCV WASM 仅在 `picsew.worker-*.js` 内），`node --test scripts/agent/check-improvement-log.test.mjs` 3/3 通过，`PICSEW_VIDEO_E2E=1 npx playwright test --project=chrome-video e2e/analytics.spec.ts e2e/web-ui.spec.ts` 30/30 通过（含取消与锁定导航测试），`e2e/floating-overlay.spec.ts --grep "fixed"` 2/2 通过。剩余风险：Linux 沙箱未安装 `ffmpeg` 且无 Xcode/Swift 工具链，无浏览器视频门禁 `npm run test:video:gate` 与原生 iOS 测试由 CI 补充验证。
+
+## 2026-12-30 · web-opencv-worker-05 · 改动前
+
+- 问题与原因 — `web-opencv-worker`。合并最新 `origin/main`（`c4f5bbc`，PR #84 统一导出面板）时，`src/App.tsx` 导出路径发生冲突；上游在预览页引入 `imageDimensions`（从 `canvas.width`/`canvas.height` 读取），而 Web Worker 离屏 PNG 路径下主线程 `outputCanvas` 不会分配像素缓冲（尺寸保持 `0x0`）。若直接从 `canvas` 读取尺寸，会导致 `PreviewView` 收到 `{ width: 0, height: 0 }` 并影响统一导出面板的体积与切片估算。拟在 `src/lib/canvas-export.ts` 与 `src/lib/picsew.ts` 中将 Worker 返回的 `width`/`height` 随预编码 PNG 一并传递并在 `exportOutputCanvasToImageUrl` 返回 `dimensions`，在 `src/App.tsx` 使用 `exported.dimensions`，并在 `src/lib/canvas-export.test.ts` 补充单测。
+- 预期 — Web Worker 离屏编码 PNG 与主线程回退路径均可正确向 `PreviewView` 与统一导出面板传递真实拼接尺寸（且不额外在主线程分配输出画布内存）；`npm run check`、`npm run test:unit`、`npm run build`、`npm run log:check` 及 Playwright 导出与 Worker 拼接用例全部通过。
+- 环境 — 基线 `105f212` 合并 `origin/main` (`c4f5bbc`)，Linux 沙箱 Node 22 + Vitest + Playwright (Chrome) + Vite。
+
+## 2026-12-30 · web-opencv-worker-05 · 评估后
+
+- 实际改动 — 基于 `105f212` 合并 `origin/main`（`c4f5bbc`），解决 `src/App.tsx` 合并冲突并在 `src/lib/canvas-export.ts`、`src/lib/picsew.ts` 中扩展 `setPreEncodedPng` 与 `exportOutputCanvasToImageUrl` 以传递 Worker 返回的输出宽高 `dimensions`；在 `src/App.tsx` 写入 `setImageDimensions(exported.dimensions)`；在 `src/lib/canvas-export.test.ts` 新增单测验证预编码 PNG 路径返回 Worker 尺寸。
+- 结果与证据 — `npm run check` 0 错误（7 条既有测试文件警告）；`npm run test:unit` 21 文件 147/147 通过；`npm run build` 成功（`picsew.worker-*.js` 打包 OpenCV，主线程 `opencv-*.js` 为 `0.25 kB`）；`node --test scripts/agent/check-improvement-log.test.mjs` 3/3 通过；`npx prettier --check` 通过；Playwright Chrome `e2e/web-ui.spec.ts` 统一导出面板用例与 `e2e/floating-overlay.spec.ts` V1/V2 固定悬浮控件用例 3/3 全部通过。限制：Linux 沙箱无 Xcode/Swift 工具链与 HEVC 硬件解码器，iOS 与全量 HEVC 视频门禁待对应环境验证。
+
+## 2026-12-30 · static-screenshot-stitching-16 · 改动前
+
+- 问题与原因 — `static-screenshot-stitching`。PR #85 的基线分支 `origin/main` 新增合入 PR #74（`e42e278`，将 Web 端 OpenCV 分析与拼接迁移至 ES Module Web Worker），与特性分支在 `PICSEW-IMPROVEMENT-LOG.md` 发生合并冲突，且 `src/lib/opencv.ts` 在浏览器主线程不再直接返回 OpenCV 实例、算法内核已迁移至 `src/lib/picsew-engine.ts`、导出辅助函数已替换为 `exportOutputCanvasToImageUrl`。需将静态截图拼接管线 `stitchStaticImageFrames` 无缝集成到 Web Worker 架构与 `exportOutputCanvasToImageUrl` 中，同时保持 Node/Vitest 无 Worker 回退路径和主线程极小 OpenCV 入口体积。
+- 预期 — 在不改写提交历史的前提下合并 `origin/main`（`e42e278`），解决 `PICSEW-IMPROVEMENT-LOG.md` 冲突；静态截图拼接在浏览器端复用已初始化的 Web Worker OpenCV 与离屏 PNG 编码（支持 `AbortSignal` 取消并向 `PreviewView` 传递真实尺寸），主线程 `opencv-*.js` 保持 0.25 kB；`npm run check`、`npm run test:unit`、`npm run build`、Chrome Playwright E2E 与 `npm run log:check` 全部通过。
+- 环境 — 基于 `ecd3898` 合并 `origin/main`（`e42e278`），Linux 沙箱 Node 22 + Vitest + TypeScript + ESLint + Vite + Playwright Chrome；无头 FFmpeg 视频门禁、WebKit E2E 与原生 iOS Swift/Xcode 编译测试由 GitHub Actions CI 执行。
+
+## 2026-12-30 · static-screenshot-stitching-16 · 评估后
+
+- 实际改动 — 合并 `origin/main`（`e42e278`，合入 PR #74 的 `docs/features/web-opencv-worker.md`、`src/lib/canvas-export.ts`、`src/lib/canvas-export.test.ts`、`src/lib/opencv-runtime.ts`、`src/lib/opencv.ts`、`src/lib/picsew-utils.ts`、`src/lib/picsew-worker-client.test.ts`、`vite.config.ts`）；将 `stitchStaticImageFrames` 迁入 `src/lib/picsew-engine.ts`（接入 `AbortSignal` 与严格 `Mat` 类型），在 `src/lib/picsew-worker-protocol.ts`、`src/lib/picsew.worker.ts` 与 `src/lib/picsew-worker-client.ts` 新增 `start-images` / `request-image-frame` / `done-images` 与 `runWorkerImagePipeline` 协议支持；更新 `src/lib/picsew.ts` 重导出 `stitchStaticImageFrames` / `ProcessImagesResult`，并在 `processImages` 中先清理预编码 PNG 缓存再在浏览器环境走 Web Worker（Node/Vitest 回退直调）；更新 `src/App.tsx` 静态截图分支使用 `exportOutputCanvasToImageUrl` 与 `exported.dimensions`；在 `src/lib/picsew-images.test.ts` 对齐 `Mat | null` 严格空值检查；解决 `PICSEW-IMPROVEMENT-LOG.md` 合并冲突并追加本次记录。
+- 结果与证据 — `npm run check` 0 错误（7 条既有 Playwright 警告）；`npm run test:unit` 27 个测试文件 197/197 项通过（含 `src/lib/picsew-images.test.ts` 5/5、`src/lib/picsew-worker-client.test.ts` 7/7、`src/lib/canvas-export.test.ts` 4/4）；`npm run build` 成功（`picsew.worker-*.js` 承载 OpenCV，主线程 `opencv-*.js` 保持 0.25 kB）；Chrome Playwright E2E（`PICSEW_VIDEO_E2E=1 npx playwright test e2e/web-ui.spec.ts e2e/analytics.spec.ts --project=chrome-video`）32/32 项通过（含多张静态截图选择、重排、宽度不一致恢复与 Web Worker 拼接预览，以及统一导出与取消流程）；`npm run ios:harness:check`、`node --test scripts/agent/check-improvement-log.test.mjs`（3/3）以及 `npm run log:check -- --staged` 与 `npm run log:check -- --base origin/main --head HEAD` 均通过。当前 Linux 沙箱未安装 `ffmpeg`/`ffprobe` 与 `swift`/`xcodebuild`，无浏览器视频门禁与原生 iOS 编译测试由 GitHub Actions CI 验证。

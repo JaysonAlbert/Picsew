@@ -82,3 +82,21 @@ export function checkCanvasLimits(
   const maxArea = isLikelyIOS ? 16_000_000 : 250_000_000;
   return width <= maxEdge && height <= maxEdge && width * height <= maxArea;
 }
+
+export const createAbortError = (message = "Processing cancelled"): Error => {
+  if (typeof DOMException !== "undefined") {
+    return new DOMException(message, "AbortError");
+  }
+  const error = new Error(message);
+  error.name = "AbortError";
+  return error;
+};
+
+export const isAbortError = (error: unknown): boolean =>
+  error instanceof Error && error.name === "AbortError";
+
+export const throwIfAborted = (signal?: AbortSignal): void => {
+  if (signal?.aborted) {
+    throw createAbortError();
+  }
+};

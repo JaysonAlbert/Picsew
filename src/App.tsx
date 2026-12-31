@@ -44,6 +44,8 @@ import {
   getSystemTheme,
   type ThemeMode,
 } from "./lib/theme";
+import { exportOutputCanvasToImageUrl } from "./lib/canvas-export";
+import { cancelWorkerRun } from "./lib/picsew-worker-client";
 import {
   canUseNativePhotoSave,
   canUseNativeVideoImport,
@@ -70,23 +72,6 @@ type VideoMetadata = {
 };
 
 const ONBOARDING_STORAGE_KEY = "picsew:onboarding-seen:v1";
-
-async function exportCanvasToImageUrl(
-  canvas: HTMLCanvasElement,
-): Promise<{ url: string; objectUrl: string | null } | null> {
-  if (!canvas.width || !canvas.height) return null;
-  if (typeof canvas.toBlob === "function") {
-    const blob = await new Promise<Blob | null>((resolve) =>
-      canvas.toBlob(resolve, "image/png"),
-    );
-    if (!blob) return null;
-    const objectUrl = URL.createObjectURL(blob);
-    return { url: objectUrl, objectUrl };
-  }
-  const dataUrl = canvas.toDataURL("image/png");
-  if (!dataUrl || dataUrl === "data:,") return null;
-  return { url: dataUrl, objectUrl: null };
-}
 
 export default function App() {
   const { t } = useTranslation();
@@ -555,11 +540,7 @@ export default function App() {
           setUploadNotice(errorNoticeMap[result]);
           throw new Error(`Static screenshot stitching failed: ${result}`);
         }
-        const exportedDimensions = {
-          width: canvas.width,
-          height: canvas.height,
-        };
-        const exported = await exportCanvasToImageUrl(canvas);
+        const exported = await exportOutputCanvasToImageUrl(canvas);
         canvas.width = 0;
         canvas.height = 0;
         if (isStaleRun()) {
@@ -572,7 +553,7 @@ export default function App() {
           setUploadNotice({ key: "upload.errors.generation" });
           throw new Error("No screenshot was generated.");
         }
-        setImageDimensions(exportedDimensions);
+        setImageDimensions(exported.dimensions);
         replaceGeneratedImage(exported.url, exported.objectUrl);
         setCurrentStep("preview");
       } catch (error) {
@@ -699,11 +680,7 @@ export default function App() {
         resolvedFailureCode = normalizeStitchingFailureCode(result);
         throw new Error(`Screenshot generation failed (${result}).`);
       }
-      const exportedDimensions = {
-        width: canvas.width,
-        height: canvas.height,
-      };
-      const exported = await exportCanvasToImageUrl(canvas);
+      const exported = await exportOutputCanvasToImageUrl(canvas);
       canvas.width = 0;
       canvas.height = 0;
       if (isStaleRun()) {
@@ -718,7 +695,7 @@ export default function App() {
         throw new Error("No screenshot was generated.");
       }
       task?.generated();
-      setImageDimensions(exportedDimensions);
+      setImageDimensions(exported.dimensions);
       replaceGeneratedImage(exported.url, exported.objectUrl);
       setCurrentStep("preview");
     } catch (error) {
@@ -772,6 +749,7 @@ export default function App() {
   };
 
   const handleReset = () => {
+    cancelWorkerRun();
     processingAbortRef.current?.abort();
     processingAbortRef.current = null;
     processingRef.current = false;

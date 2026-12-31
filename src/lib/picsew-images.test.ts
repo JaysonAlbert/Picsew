@@ -127,9 +127,9 @@ describe("stitchStaticImageFrames", () => {
     expect(outcome.status).toBe("success");
     expect(outcome.stitchedImage).not.toBeNull();
     try {
-      expect(outcome.stitchedImage.cols).toBe(width);
+      expect(outcome.stitchedImage!.cols).toBe(width);
       // 320 base height + 90 + 90 = 500
-      expect(outcome.stitchedImage.rows).toBe(viewportHeight + 180);
+      expect(outcome.stitchedImage!.rows).toBe(viewportHeight + 180);
       expect(progressValues.length).toBeGreaterThan(0);
     } finally {
       outcome.stitchedImage?.delete();
@@ -164,8 +164,8 @@ describe("stitchStaticImageFrames", () => {
       logs.some((line) => line.includes("safe fallback scrollable band")),
     ).toBe(true);
     try {
-      expect(outcome.stitchedImage.cols).toBe(width);
-      expect(outcome.stitchedImage.rows).toBe(viewportHeight + 80);
+      expect(outcome.stitchedImage!.cols).toBe(width);
+      expect(outcome.stitchedImage!.rows).toBe(viewportHeight + 80);
     } finally {
       outcome.stitchedImage?.delete();
     }
