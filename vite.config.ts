@@ -1,10 +1,12 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react-swc";
-
 export default defineConfig({
   plugins: [react()],
   resolve: {
     extensions: [".js", ".jsx", ".ts", ".tsx", ".json"],
+  },
+  worker: {
+    format: "es",
   },
   build: {
     target: "esnext",
@@ -19,7 +21,6 @@ export default defineConfig({
             "@radix-ui/react-select",
             "@radix-ui/react-slot",
           ],
-          opencv: ["@techstark/opencv-js"],
         },
       },
     },
